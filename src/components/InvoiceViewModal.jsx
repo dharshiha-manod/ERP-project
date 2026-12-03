@@ -78,7 +78,15 @@ export default function InvoiceViewModal({ invoice, onClose, onEmail, onLoadDeta
   const balance = Math.max(total - paid, 0);
   const status = inv.paymentStatus || "Unpaid";
   const st = STATUS[status] || STATUS.Unpaid;
-  const discount = Number(inv.itemDiscountAmt || 0) + Number(inv.globalDiscount || 0);
+  // globalDiscount is stored as a PERCENTAGE, so convert it to rupees here.
+  // Subtotal / item discount are derived from the line items so they are right
+  // even when the stored header values are 0 (older invoices).
+  const gPct = Number(inv.globalDiscount || 0);
+  const lineGross = (i) => Number(i.qty || 0) * Number(i.unitPrice || 0);
+  const subtotalCalc = items.length ? items.reduce((a, i) => a + lineGross(i), 0) : Number(inv.subtotal || 0);
+  const itemDiscCalc = items.length ? items.reduce((a, i) => a + lineGross(i) * (Number(i.discount || 0) / 100), 0) : Number(inv.itemDiscountAmt || 0);
+  const globalDiscAmt = (subtotalCalc - itemDiscCalc) * (gPct / 100);
+  const discount = itemDiscCalc + globalDiscAmt;
   const addressLine = [b.address, b.city, b.state, b.postal_code].filter(Boolean).join(", ");
 
   // ── GST identity ───────────────────────────────────────────────────────
@@ -100,7 +108,7 @@ export default function InvoiceViewModal({ invoice, onClose, onEmail, onLoadDeta
     let igst = Number(i.igstAmt || 0);
     let taxable;
     if (cgst + sgst + igst > 0 && rate > 0) {
-      taxable = (cgst + sgst + igst) / (rate / 100);
+      taxable = lineGross(i) * (1 - Number(i.discount || 0) / 100) * (1 - gPct / 100);
     } else {
       taxable = Number(i.lineTotal || 0) / (1 + rate / 100);
       const t = +(taxable * (rate / 100)).toFixed(2);
@@ -262,7 +270,7 @@ export default function InvoiceViewModal({ invoice, onClose, onEmail, onLoadDeta
                         {taxCell(i.sgst, i.rate / 2)}
                       </>
                     )}
-                    <td style={tr}>{fmt(i.lineTotal)}</td>
+                    <td style={tr}>{fmt(i.taxable * (1 + i.rate / 100))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -278,7 +286,7 @@ export default function InvoiceViewModal({ invoice, onClose, onEmail, onLoadDeta
               </div>
               <table style={{ width: 300, borderCollapse: "collapse" }}>
                 <tbody>
-                  {totRow("Subtotal", `Rs. ${fmt(inv.subtotal || total)}`)}
+                  {totRow("Subtotal", `Rs. ${fmt(subtotalCalc)}`)}
                   {discount > 0 && totRow("Discount", `- Rs. ${fmt(discount)}`)}
                   {totRow("Taxable Value", `Rs. ${fmt(totTaxable)}`)}
                   {isInterState

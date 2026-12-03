@@ -237,6 +237,26 @@ const CUSTOMER_TYPES = [
   "Distribution Company",
 ];
 
+// Customer Type → Selling Price Group (matched by keyword in group name)
+const CUSTOMER_TYPE_GROUP_KEYWORD = {
+  "Walk-In": "walk",
+  "Retail Shop": "retail",
+  "Wholesale Business": "wholesale",
+  "Manufacturing Company": "dealer",
+  "Trading Company": "dealer",
+  "Distribution Company": "dealer",
+};
+const findGroupForType = (type, groups = []) => {
+  const kw = CUSTOMER_TYPE_GROUP_KEYWORD[type];
+  if (!kw) return null;
+  return groups.find(g => String(g.name || "").toLowerCase().includes(kw)) || null;
+};
+// "Dealer Price · Discount 20%"
+const groupLabel = (g) =>
+  g.percentage != null && g.percentage !== ""
+    ? `${g.name} · ${g.type || ""} ${Number(g.percentage)}%`.replace("  ", " ")
+    : g.name;
+
 // ═══════════════════════════════════════════════════════════════
 // UI PRIMITIVES
 // ═══════════════════════════════════════════════════════════════
@@ -275,6 +295,7 @@ const BADGE_MAP = {
   Completed:{bg:"#d1fae5",color:"#065f46",border:"#a7f3d0"},
   Cancelled:{bg:"#fee2e2",color:"#991b1b",border:"#fecaca"},
   Sent:{bg:"#dbeafe",color:"#1e40af",border:"#bfdbfe"},
+  "Revision Requested":{bg:"#fef9c3",color:"#854d0e",border:"#fde68a"},
   Accepted:{bg:"#d1fae5",color:"#065f46",border:"#a7f3d0"},
   Rejected:{bg:"#fee2e2",color:"#991b1b",border:"#fecaca"},
   Shipped:{bg:"#dbeafe",color:"#1e40af",border:"#bfdbfe"},
@@ -517,7 +538,7 @@ function QuickView({ title, subtitle, rows, items, onClose }) {
                 <div key={i} style={{ display:"flex", justifyContent:"space-between",
                   padding:"6px 0", borderBottom:`1px solid ${BORDER}`, fontSize:12 }}>
                   <span>{(it.product || it.name || "Item")} <span style={{ color:TEXT_MUTED }}>x{it.qty}</span></span>
-                  <span style={{ fontWeight:700, color:GREEN }}>Rs. {fmt((it.unitPrice ?? it.price ?? 0) * (it.qty||1))}</span>
+                  <span style={{ fontWeight:700, color:GREEN }}>Rs. {fmt((it.unitPrice ?? it.unit_price ?? it.price ?? 0) * (it.qty||1))}</span>
                 </div>
               ))}
             </div>
@@ -1162,6 +1183,7 @@ const { locations } = useLocations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invoiceSettings]);
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0,10));
+  const [manualDueDate, setManualDueDate] = useState(""); // "" = auto-calculate from Payment Terms
 // ── NEW CODE ──
   const [customer,    setCustomer]    = useState("Walk-In Customer");
   const [customerId,  setCustomerId]  = useState(null);
@@ -1255,7 +1277,7 @@ const endpoint = from === "quotation" ? `/quotations/${id}`
       // properly (AddQuotation has a Tax Rate field), so carry it over as-is.
   const mappedItems = (d.items || []).map(it => ({
         id: it.id || it.productId || (Date.now() + Math.random()),
-        productId: it.productId || null,   // ← was missing: this is what createInvoice's stock loop reads
+        productId: it.productId || it.product_id || null,   // ← was missing: this is what createInvoice's stock loop reads
         product: it.product || it.name || "Unnamed Product",
         sku: it.sku || "",
         qty: Number(it.qty || 1),
@@ -1354,16 +1376,13 @@ const addProduct = async p => {
   }, [paymentStatus, grandTotal]);
   const balanceDue = Math.max(0, grandTotal - Number(paidAmount||0));
 
-  const dueDate = () => {
-    const map={Immediate:0,"Net 7":7,"Net 15":15,"Net 30":30};
-    const d=new Date(invoiceDate); d.setDate(d.getDate()+(map[payTerm]||0));
-    return d.toLocaleDateString("en-IN");
-  };
-  const dueDateISO = () => {
+  const autoDueISO = () => {
     const map={Immediate:0,"Net 7":7,"Net 15":15,"Net 30":30};
     const d=new Date(invoiceDate); d.setDate(d.getDate()+(map[payTerm]||0));
     return d.toISOString().slice(0,10);
   };
+  const dueDateISO = () => manualDueDate || autoDueISO();
+  const dueDate = () => new Date(dueDateISO()).toLocaleDateString("en-IN");
 const handleSave = async () => {
     if (saving) return; // guard against double-submit / double-fire
     if (!customer) { alert("Customer is required."); return; }
@@ -1409,6 +1428,7 @@ const handleSave = async () => {
         paymentStatus, paidAmount:Number(paidAmount)||0,
         useAdvanceAmount:Number(useAdvanceAmount)||0,
         dueDate:dueDateISO(), shippingAmt:Number(shipping),
+        subtotal:Number(subtotal.toFixed(2)), itemDiscountAmt:Number(itemDiscAmt.toFixed(2)),
         globalDiscount:globalDisc, taxAmt:taxAmt.toFixed(2),
         grandTotal:grandTotal.toFixed(2), notes, items: itemsForApi,
       }),
@@ -1429,7 +1449,8 @@ const handleSave = async () => {
           paymentStatus, paidAmount:Number(paidAmount)||0,
           useAdvanceAmount:Number(useAdvanceAmount)||0,
           dueDate:dueDateISO(), shippingAmt:Number(shipping),
-          globalDiscount:globalDisc, taxAmt:taxAmt.toFixed(2),
+          subtotal:Number(subtotal.toFixed(2)), itemDiscountAmt:Number(itemDiscAmt.toFixed(2)),
+        globalDiscount:globalDisc, taxAmt:taxAmt.toFixed(2),
           grandTotal:grandTotal.toFixed(2), notes, items: itemsForApi,
         }),
       });
@@ -1493,7 +1514,7 @@ const handleSave = async () => {
             <CardTitle>Invoice Details</CardTitle>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:14}}>
               <div><FL>Invoice Number</FL><Inp value={invoiceNo} onChange={e=>setInvoiceNo(e.target.value)}/></div>
-              <div><FL>Invoice Date</FL><Inp type="date" value={invoiceDate} onChange={e=>setInvoiceDate(e.target.value)}/></div>
+              <div><FL>Invoice Date</FL><Inp type="date" value={invoiceDate} onChange={e=>{setInvoiceDate(e.target.value);setManualDueDate("");}}/></div>
           <div><FL>Warehouse</FL>
                 <Sel value={warehouseId ?? ""} onChange={e=>{
                   const loc = locations.find(l => String(l.id) === e.target.value);
@@ -1521,15 +1542,20 @@ const handleSave = async () => {
                   </div>
                 )}
               </div>
-              <div><FL required>Customer Type</FL>
-                <Sel value={customerType} onChange={e=>setCustomerType(e.target.value)}>
+                      <div><FL required>Customer Type</FL>
+                <Sel value={customerType} onChange={e=>{
+                  const t = e.target.value;
+                  setCustomerType(t);
+                  const g = findGroupForType(t, priceGroups);
+                  if (g) setPriceGroupId(String(g.id));
+                }}>
                   {CUSTOMER_TYPES.map(o=><option key={o}>{o}</option>)}
                 </Sel>
               </div>
               <div><FL>Price Group</FL>
                 <Sel value={priceGroupId} onChange={e=>setPriceGroupId(e.target.value)}>
                   <option value="">Default Price</option>
-                  {priceGroups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
+                  {priceGroups.map(g=><option key={g.id} value={g.id}>{groupLabel(g)}</option>)}
                 </Sel>
               </div>
             <div><FL>Salesperson</FL>
@@ -1556,7 +1582,7 @@ const handleSave = async () => {
                 </div>
               )}
               <div><FL>Payment Terms</FL>
-                <Sel value={payTerm} onChange={e=>setPayTerm(e.target.value)}>
+                <Sel value={payTerm} onChange={e=>{setPayTerm(e.target.value);setManualDueDate("");}}>
                   {["Immediate","Net 7","Net 15","Net 30"].map(o=><option key={o}>{o}</option>)}
                 </Sel>
               </div>
@@ -1587,7 +1613,7 @@ const handleSave = async () => {
                   </div>
                 </div>
               )}
-              <div><FL>Due Date</FL><Inp value={dueDate()} readOnly/></div>
+              <div><FL>Due Date</FL><Inp type="date" value={dueDateISO()} min={invoiceDate} onChange={e=>setManualDueDate(e.target.value)}/></div>
            <div><FL>Tax Rate (GST %)</FL>
                 <Sel value={taxRate} onChange={e=>{const v=Number(e.target.value);setTaxRate(v);setItems(p=>p.map(i=>({...i,tax:v})));} }>
                   <option value={0}>0%</option>
@@ -2864,6 +2890,35 @@ export function ListQuotations() {
     if (res) { setEditRec(null); refresh(); } else alert("Update failed — check server");
   };
 
+  const [sendingId, setSendingId] = useState(null);
+
+  const handleSendMail = async (q) => {
+    if (!q.email) { alert("No email on this quotation."); return; }
+    if (!window.confirm(`Send quotation ${q.quotNo} to ${q.email}?`)) return;
+    setSendingId(q.id);
+    const res = await apiFetch(`/quotations/${q.id}/send-email`, { method:"POST" });
+    setSendingId(null);
+    if (res) { alert(res.message || "Quotation emailed."); refresh(); }
+    else alert(apiFetch.lastMessage || "Could not send email.");
+  };
+
+  // Manual response (customer replied by phone / in person)
+  const handleStatus = async (q, docStatus) => {
+    if (!window.confirm(`Mark ${q.quotNo} as "${docStatus}"?`)) return;
+    const res = await apiFetch(`/quotations/${q.id}`, {
+      method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ docStatus }),
+    });
+    if (res) refresh(); else alert(apiFetch.lastMessage || "Update failed");
+  };
+
+  const miniBtn = (label, color, onClick, disabled) => (
+    <button type="button" onClick={onClick} disabled={disabled}
+      style={{border:`1px solid ${color}`,color,background:"#fff",borderRadius:5,padding:"3px 7px",
+        fontSize:11,fontWeight:600,cursor:disabled?"default":"pointer",opacity:disabled?0.5:1,fontFamily:F}}>
+      {label}
+    </button>
+  );
+
   const cols = [
     {label:"Quotation No."},{label:"Date"},
     {label:"Customer"},{label:"Valid Until"},{label:"Status"},{label:"Total (Rs.)",right:true},{label:"Action",center:true},
@@ -2880,7 +2935,13 @@ export function ListQuotations() {
         <IBtn icon={IC.eye} title="View" onClick={()=>setViewRec(q)}/>
         <IBtn icon={IC.edit} title="Edit" onClick={()=>setEditRec(q)}/>
         <IBtn icon={IC.print} title="Print" onClick={()=>window.print()}/>
-        <IBtn icon={IC.convert} title="Convert to Invoice" onClick={()=>navigate(`/sells/create?from=quotation&id=${q.id}`)}/>
+        {q.docStatus !== "Rejected" && q.docStatus !== "Accepted" &&
+          miniBtn(sendingId===q.id ? "Sending..." : q.sentAt ? "Resend" : "Mail", "#1e40af", ()=>handleSendMail(q), sendingId!==null)}
+        {q.docStatus !== "Accepted" && miniBtn("Accept", "#16a34a", ()=>handleStatus(q,"Accepted"))}
+        {q.docStatus !== "Rejected" && miniBtn("Reject", RED, ()=>handleStatus(q,"Rejected"))}
+        {q.docStatus !== "Revision Requested" && miniBtn("Revise", "#b45309", ()=>handleStatus(q,"Revision Requested"))}
+        {q.docStatus === "Accepted" &&
+          <IBtn icon={IC.convert} title="Convert to Invoice" onClick={()=>navigate(`/sells/create?from=quotation&id=${q.id}`)}/>}
         <IBtn icon={IC.trash} title="Delete" color={RED} onClick={()=>handleDelete(q)}/>
       </div></Td>
     </>
@@ -2905,6 +2966,8 @@ export function ListQuotations() {
             {label:"Phone", value:viewRec.phone||"—"},
             {label:"Status", value:<Badge status={viewRec.docStatus||"Draft"}/>},
             {label:"Notes", value:viewRec.notes||"—"},
+            {label:"Response Via", value:viewRec.responseSource||"—"},
+            {label:"Customer Comment", value:viewRec.responseNote||"—"},
             {label:"Grand Total", value:`Rs. ${fmt(viewRec.grandTotal)}`},
           ]}/>
       )}
@@ -2912,7 +2975,7 @@ export function ListQuotations() {
         <QuickEdit title={`Edit ${editRec.quotNo}`} onClose={()=>setEditRec(null)} onSave={handleEditSave}
           initial={{ docStatus: editRec.docStatus || "Draft", notes: editRec.notes || "" }}
           fields={[
-            {key:"docStatus", label:"Status", type:"select", options:["Draft","Sent","Accepted","Rejected"]},
+            {key:"docStatus", label:"Status", type:"select", options:["Draft","Sent","Accepted","Rejected","Revision Requested"]},
             {key:"notes", label:"Notes", type:"textarea"},
           ]}/>
       )}
