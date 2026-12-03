@@ -15,6 +15,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import registerAPI from "../api/registerAPI";
 import { useBusiness } from "../context/BusinessContext";
 import * as settingsAPI from "../api/settingsAPI";
+import InvoiceViewModal from "../components/InvoiceViewModal";
 // ── Design tokens ──────────────────────────────────────────────────────────────
 const F          = "'Inter','Segoe UI',sans-serif";
 const GREEN      = "#1a6b3f";
@@ -64,7 +65,7 @@ async function apiFetch(path, opts = {}) {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(industryId ? { "x-industry-id": industryId } : {}),
         },
-        signal: AbortSignal.timeout(8000),
+           signal: AbortSignal.timeout(isWrite ? 30000 : 8000),
       });
       if (r.ok) return await r.json();
 const errBody = await r.json().catch(() => ({}));
@@ -103,12 +104,16 @@ function useAPI(path) {
   const [loading, setLoading] = useState(!_cache[path]);
 
   useEffect(() => {
-    if (_cache[path]) { setData(_cache[path]); setLoading(false); return; }
-    setLoading(true);
+    // Show cached data instantly, but ALWAYS re-fetch in the background
+    // so a freshly saved invoice appears without a manual refresh.
+    if (_cache[path]) { setData(_cache[path]); setLoading(false); }
+    else setLoading(true);
+    let alive = true;
     apiFetch(path)
-      .then(d => { if (d) { _cache[path] = d; setData(d); } })
+      .then(d => { if (alive && d) { _cache[path] = d; setData(d); } })
       .catch(e => console.error(`[useAPI] ${path} failed:`, e.message))
-      .finally(() => setLoading(false));
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
   }, [path]);
 
   const refresh = useCallback(() => {
@@ -551,7 +556,7 @@ function QuickEdit({ title, fields, initial, onSave, onClose }) {
               <FL>{f.label}</FL>
               {f.type === "select" ? (
                 <Sel value={form[f.key] ?? ""} onChange={e=>set(f.key, e.target.value)}>
-                  {f.options.map(o => <option key={o}>{o}</option>)}
+                  {f.options.map(o => typeof o === "object" ? <option key={o.value} value={o.value}>{o.label}</option> : <option key={o}>{o}</option>)}
                 </Sel>
               ) : f.type === "textarea" ? (
                 <TextArea value={form[f.key] ?? ""} onChange={e=>set(f.key, e.target.value)} rows={2}/>
@@ -876,6 +881,13 @@ export function AllSales() {
   // exclude them here so All Sales only shows Submitted invoices.
   const sales = (data?.data || []).filter(s => (s.docStatus || "Submitted") !== "Draft");
 const [perPage, setPerPage] = useState(25);
+  // All agents (any status) so the Edit popup can show an invoice's current agent
+  const [listAgents, setListAgents] = useState([]);
+  useEffect(() => {
+    apiFetch("/sales-commission-agents?limit=200&lite=1").then(res => {
+      if (res?.agents) setListAgents(res.agents);
+    });
+  }, []);
   const [search,  setSearch]  = useState("");
   const [statusF, setStatusF] = useState("All");
   const [methodF, setMethodF] = useState("All");
@@ -1062,22 +1074,21 @@ const cols = [
           </>}/>
       </div>
 
-      {viewRec && (
-        <QuickView title={viewRec.invoiceNo} subtitle={fmtDate(viewRec.date||viewRec.invoiceDate)}
-          onClose={()=>setViewRec(null)} items={viewRec.items}
-          rows={[
-            {label:"Customer", value:viewRec.customer},
-            {label:"Customer Type", value:viewRec.customerType?<Badge status={viewRec.customerType}/>:"—"},
-            {label:"Warehouse", value:viewRec.warehouse||viewRec.location},
-            {label:"Due Date", value:viewRec.dueDate?fmtDate(viewRec.dueDate):"—"},
-            {label:"Payment Status", value:<Badge status={viewRec.paymentStatus||"Unpaid"}/>},
-            {label:"Amount Paid", value:`Rs. ${fmt(viewRec.paidAmount)}`},
-            {label:"Balance Due", value:`Rs. ${fmt(balanceOf(viewRec))}`},
-            {label:"Payment Method", value:viewRec.paymentMethod},
-            {label:"Doc Status", value:<Badge status={viewRec.docStatus||"Draft"}/>},
-            {label:"Notes", value:viewRec.notes||"—"},
-            {label:"Grand Total", value:`Rs. ${fmt(viewRec.grandTotal)}`},
-          ]}/>
+        {viewRec && (
+        <InvoiceViewModal
+          invoice={viewRec}
+          onClose={()=>setViewRec(null)}
+          onLoadDetail={async (inv) => {
+            const r = await apiFetch(`/sales-invoice/${inv.id}`);
+            return r?.data || r;
+          }}
+          onEmail={async (inv) => {
+            const r = await apiFetch(`/sales-invoice/${inv.id}/send-email`, { method: "POST" });
+            return r
+              ? { ok: true, message: r.message || "Invoice emailed to customer." }
+              : { ok: false, message: apiFetch.lastMessage || "Could not send email." };
+          }}
+        />
       )}
 
       {editRec && (
@@ -1089,6 +1100,7 @@ const cols = [
             paymentMethod: editRec.paymentMethod || "Cash",
             customerType: editRec.customerType || "Walk-In",
             salesperson: editRec.salesperson || "",
+            agentId: editRec.agentId ? String(editRec.agentId) : "",
             notes: editRec.notes || "",
           }}
           fields={[
@@ -1098,6 +1110,10 @@ const cols = [
             {key:"paymentMethod", label:"Payment Method", type:"select", options:["Cash","UPI","Card","Bank Transfer","Cheque"]},
             {key:"customerType", label:"Customer Type", type:"select", options:CUSTOMER_TYPES},
             {key:"salesperson", label:"Salesperson"},
+            ...(listAgents.length > 0 ? [{
+              key:"agentId", label:"Commission Agent", type:"select",
+              options:[{value:"", label:"— None —"}, ...listAgents.map(a => ({ value:String(a.id), label:a.name + (a.status !== "Active" ? ` (${a.status})` : "") }))],
+            }] : []),
             {key:"notes", label:"Notes", type:"textarea"},
           ]}/>
       )}
@@ -1151,6 +1167,14 @@ const { locations } = useLocations();
   const [customerId,  setCustomerId]  = useState(null);
   const [customerAdvance, setCustomerAdvance] = useState(0);
   const [useAdvanceAmount, setUseAdvanceAmount] = useState(0);
+  // Optional external commission agent (Sales Commission Agents module)
+  const [agentId, setAgentId] = useState("");
+  const [agents, setAgents] = useState([]);
+  useEffect(() => {
+    apiFetch("/sales-commission-agents?limit=200&status=Active&lite=1").then(res => {
+      if (res?.agents) setAgents(res.agents);
+    });
+  }, []);
   const [customerType,setCustomerType]= useState("Walk-In");
   const [salesperson, setSalesperson] = useState("");
   const [salespersonId, setSalespersonId] = useState("");
@@ -1211,6 +1235,7 @@ const endpoint = from === "quotation" ? `/quotations/${id}`
       setCustomer(d.customer || "Walk-In Customer");
       setCustomerType(d.customerType || "Walk-In");
       setSalesperson(d.salesperson || "");
+      if (d.agentId) setAgentId(String(d.agentId));
       setPayMethod(d.paymentMethod || "Cash");
       setNotes(d.notes || "");
      setDocStatus("Submitted");
@@ -1272,7 +1297,8 @@ const addProduct = async p => {
     const unitPrice = await getPriceForGroup(p);
     setItems(prev=>[...prev,{
       id:p.id||Date.now(), productId:p.id, product:p.name, sku:p.sku||"",
-      qty:1, unit:"Pcs", unitPrice, discount:0, tax:0,
+           qty:1, unit:"Pcs", unitPrice, discount:0, tax:taxRate,
+      inclusive: p.selling_price_tax_type === "Inclusive",
     }]);
   };
   // NEW: re-price every line item already in the invoice whenever the
@@ -1305,13 +1331,18 @@ const addProduct = async p => {
   };
   const del = id => setItems(prev=>prev.filter(i=>i.id!==id));
 
-  const lSub  = r => r.qty * r.unitPrice;
+  // Inclusive products: the entered price already contains GST, so strip it
+  // out here — tax is then added back and the bill total equals the entered price.
+  const netPrice = r => r.inclusive ? r.unitPrice / (1 + (Number(r.tax)||0)/100) : r.unitPrice;
+  const lSub  = r => r.qty * netPrice(r);
   const lDisc = r => lSub(r)*(r.discount/100);
   const lTax  = r => (lSub(r)-lDisc(r))*(r.tax/100);
   const lTot  = r => lSub(r)-lDisc(r)+lTax(r);
   const subtotal     = items.reduce((s,r)=>s+lSub(r),0);
+  const itemsForApi  = items.map(({inclusive, ...i}) => ({ ...i, unitPrice: Number(netPrice({ ...i, inclusive }).toFixed(4)) }));
   const itemDiscAmt  = items.reduce((s,r)=>s+lDisc(r),0);
-  const taxAmt       = items.reduce((s,r)=>s+lTax(r),0);
+  // Tax is charged on the value AFTER both item and global discount
+  const taxAmt       = items.reduce((s,r)=>s+lTax(r),0) * (1 - (Number(globalDisc)||0)/100);
   const globalDiscAmt= (subtotal-itemDiscAmt)*(globalDisc/100);
   const grandTotal   = subtotal-itemDiscAmt-globalDiscAmt+taxAmt+Number(shipping);
 
@@ -1373,12 +1404,13 @@ const handleSave = async () => {
         docType:"Sales Invoice", docStatus, affectsStock:docStatus==="Submitted",
    invoiceNo: invNoToUse, invoiceDate, customer, customerId, customerType, warehouse, warehouseId,
         salesperson, salespersonEmployeeId: salespersonId || null, salespersonSource,
+        agentId: agentId || null,
         paymentMethod:payMethod, paymentTerms:payTerm,  
         paymentStatus, paidAmount:Number(paidAmount)||0,
         useAdvanceAmount:Number(useAdvanceAmount)||0,
         dueDate:dueDateISO(), shippingAmt:Number(shipping),
         globalDiscount:globalDisc, taxAmt:taxAmt.toFixed(2),
-        grandTotal:grandTotal.toFixed(2), notes, items,
+        grandTotal:grandTotal.toFixed(2), notes, items: itemsForApi,
       }),
     });
 
@@ -1398,7 +1430,7 @@ const handleSave = async () => {
           useAdvanceAmount:Number(useAdvanceAmount)||0,
           dueDate:dueDateISO(), shippingAmt:Number(shipping),
           globalDiscount:globalDisc, taxAmt:taxAmt.toFixed(2),
-          grandTotal:grandTotal.toFixed(2), notes, items,
+          grandTotal:grandTotal.toFixed(2), notes, items: itemsForApi,
         }),
       });
     }
@@ -1515,6 +1547,14 @@ const handleSave = async () => {
                   ))}
                 </Sel>
               </div>
+              {agents.length > 0 && (
+                <div><FL>Commission Agent</FL>
+                  <Sel value={agentId} onChange={e=>setAgentId(e.target.value)}>
+                    <option value="">— None —</option>
+                    {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </Sel>
+                </div>
+              )}
               <div><FL>Payment Terms</FL>
                 <Sel value={payTerm} onChange={e=>setPayTerm(e.target.value)}>
                   {["Immediate","Net 7","Net 15","Net 30"].map(o=><option key={o}>{o}</option>)}

@@ -19,20 +19,23 @@ export function IndustryProvider({ children }) {
   const [industries, setIndustries] = useState([]);
   const [activeIndustry, setActiveIndustryState] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const token = localStorage.getItem("manod_token");
       const jwt = token ? decodeJWT(token) : null;
       const roleName = (jwt?.role || "").toLowerCase();
-      const isAdmin = ADMIN_ROLES.includes(roleName);
+      // Only the Super Admin can see / switch every industry.
+      const isSuperAdmin = roleName === "super admin";
+      setIsSuperAdmin(isSuperAdmin);
 
       // Non-admins: the backend already locks every request to the
       // user's assigned industry (requireIndustry ignores their header),
       // so we don't need — and must not offer — a switchable list here.
       // Just read their own industry off the token/localStorage user
       // object for display purposes only.
-      if (!isAdmin) {
+      if (!isSuperAdmin) {
         const storedUser = JSON.parse(localStorage.getItem("manod_user") || "{}");
         const own = {
           id: jwt?.industry_id ?? storedUser.industry_id ?? null,
@@ -40,9 +43,11 @@ export function IndustryProvider({ children }) {
         };
         setIndustries(own.id ? [own] : []);
         setActiveIndustryState(own.id ? own : null);
-        // Deliberately do NOT write to localStorage as a source of
-        // truth here — the backend derives scoping from the user row,
-        // not this value, for non-admins.
+        // Keep the stored id equal to their own industry so a stale value
+        // from a previous Super Admin login on this browser never lingers.
+        // (The backend ignores this header for non-super-admins anyway.)
+        if (own.id) localStorage.setItem(STORAGE_KEY, String(own.id));
+        else localStorage.removeItem(STORAGE_KEY);
         setLoading(false);
         return;
       }
@@ -77,7 +82,7 @@ export function IndustryProvider({ children }) {
   const refreshIndustries = () => load();
 
   return (
-    <IndustryContext.Provider value={{ industries, activeIndustry, loading, switchIndustry, refreshIndustries }}>
+    <IndustryContext.Provider value={{ industries, activeIndustry, loading, isSuperAdmin, switchIndustry, refreshIndustries }}>
       {children}
     </IndustryContext.Provider>
   );

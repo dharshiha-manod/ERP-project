@@ -82,7 +82,7 @@ function CreateIndustryModal({ onClose, onCreated, industry }) {
 }
 
 export default function IndustrySwitcher() {
-  const { industries, activeIndustry, loading, switchIndustry, refreshIndustries } = useIndustry();
+  const { industries, activeIndustry, loading, isSuperAdmin, switchIndustry, refreshIndustries } = useIndustry();
   const [open, setOpen]           = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [editingIndustry, setEditingIndustry] = useState(null);
@@ -100,6 +100,29 @@ export default function IndustrySwitcher() {
   if (loading) return null;
 
   const label = activeIndustry ? activeIndustry.name : "Select Industry";
+
+  // Admins and normal users are locked to their own industry: show it as a
+  // plain badge. No dropdown, no switching, no "New Industry".
+  if (!isSuperAdmin) {
+    return (
+      <div
+        title="Your industry workspace"
+        style={{
+          display: "flex", alignItems: "center", gap: "6px",
+          background: "rgba(255,255,255,0.14)",
+          border: "1px solid rgba(255,255,255,0.22)",
+          borderRadius: "8px", padding: "5px 12px",
+          color: "#fff", fontSize: "12.5px", fontWeight: 700,
+          whiteSpace: "nowrap", maxWidth: "160px",
+        }}
+      >
+        <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 21h18" /><path d="M5 21V7l8-4v18" /><path d="M19 21V11l-6-4" />
+        </svg>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
+      </div>
+    );
+  }
 
   return (
     <>

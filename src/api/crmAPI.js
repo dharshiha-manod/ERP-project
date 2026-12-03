@@ -17,16 +17,21 @@ function authHeaders() {
 }
 
 async function request(method, path, body) {
-  const res = await fetch(`${BASE}${path}`, {
-    method,
-    headers: authHeaders(),
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: authHeaders(),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch (e) {
+    throw new Error('Cannot reach the server. Make sure the backend is running on port 5000.');
+  }
+  let data = {};
+  try { data = await res.json(); } catch { /* empty / non-JSON body */ }
+  if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`);
   return data;
 }
-// Reshape list response  → { [key]: [] }
 // Reshape list response  → { [key]: [] }
 const list = (key) => async (method, path, body) => {
   const res = await request(method, path, body);
@@ -50,7 +55,8 @@ export const fetchLeadById = (id)     => one('lead')('GET', `/leads/${id}`);
 export const createLead    = (body)   => one('lead')('POST', '/leads', body);
 export const updateLead    = (id, b)  => one('lead')('PUT', `/leads/${id}`, b);
 export const deleteLead    = (id)     => request('DELETE', `/leads/${id}`);
-export const convertLead   = (id)     => one('lead')('PATCH', `/leads/${id}/convert`);
+export const convertLead   = (id)     => request('PATCH', `/leads/${id}/convert`);
+export const updateLeadStage = (id, stage) => one('lead')('PATCH', `/leads/${id}/stage`, { stage });
 
 // ── Follow-ups ───────────────────────────────────────────────
 export const fetchFollowups  = (p = {}) => list('followups')('GET', `/followups?${new URLSearchParams(p)}`);
@@ -61,12 +67,15 @@ export const deleteFollowup  = (id)     => request('DELETE', `/followups/${id}`)
 // ── Campaigns ────────────────────────────────────────────────
 export const fetchCampaigns = (p = {}) => list('campaigns')('GET', `/campaigns?${new URLSearchParams(p)}`);
 export const createCampaign = (body)   => one('campaign')('POST', '/campaigns', body);
+export const updateCampaign = (id, b)  => one('campaign')('PUT', `/campaigns/${id}`, b);
 export const deleteCampaign = (id)     => request('DELETE', `/campaigns/${id}`);
+export const sendCampaign = (id, body) => request('POST', `/campaigns/${id}/send`, body);
 // ── Proposals ────────────────────────────────────────────────
 export const fetchProposals  = (p = {}) => list('proposals')('GET', `/proposals?${new URLSearchParams(p)}`);
 export const createProposal  = (body)   => one('proposal')('POST', '/proposals', body);
 export const updateProposal  = (id, b)  => one('proposal')('PUT', `/proposals/${id}`, b);
 export const deleteProposal  = (id)     => request('DELETE', `/proposals/${id}`);
+export const sendProposal    = (id)     => one('proposal')('POST', `/proposals/${id}/send`);
 
 // ── Templates ────────────────────────────────────────────────
 export const fetchTemplates = (p = {}) => list('templates')('GET', `/templates?${new URLSearchParams(p)}`);

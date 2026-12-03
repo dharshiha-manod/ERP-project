@@ -1,6 +1,7 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import reportsAPI from "../api/reportsAPI";
+import { useIndustry } from "../context/IndustryContext";
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // DESIGN TOKENS
@@ -1813,26 +1814,48 @@ const fmtTime = (ts) => {
   return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
 };
 
+const fmtDateTime = (ts) => {
+  if (!ts) return "—";
+  const d = new Date(ts);
+  if (isNaN(d)) return String(ts);
+  const date = d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  const time = d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+  return `${date}, ${time}`;
+};
+
 export function ActivityLogReport() {
+  const { isSuperAdmin } = useIndustry();
+
   const [filters, setFilters] = useState({});
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const PER = 6;
+  // "industry" = only the selected workspace, "all" = every industry (Super Admin only)
+  const [scope, setScope] = useState("industry");
+  const showAll = isSuperAdmin && scope === "all";
+  // "all" = every action, "auth" = only Login / Logout (Super Admin only)
+  const [view, setView] = useState("all");
+  const authView = isSuperAdmin && view === "auth";
+  const showIp = (ip) => (!ip ? "—" : ip === "::1" ? "127.0.0.1" : ip.replace(/^::ffff:/, ""));
 
+  const PER = 30; // rows fetched each time the user scrolls to the bottom
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [summary, setSummary] = useState(null);
 
+  const scrollRef = useRef(null);
+  const reqId = useRef(0); // ignore responses from outdated requests
+
   const handle = (k, v) => {
     if (k === "__reset__") { setFilters({}); setSearch(""); }
     else setFilters((p) => ({ ...p, [k]: v }));
-    setPage(1);
   };
 
-  const load = async () => {
-    setLoading(true);
+  const fetchPage = async (p, reset) => {
+    const id = ++reqId.current;
+    if (reset) setLoading(true); else setLoadingMore(true);
     setError(null);
     try {
       const res = await reportsAPI.getActivityLogReport({
@@ -1841,33 +1864,87 @@ export function ActivityLogReport() {
         search,
         date_from: filters.from || "",
         date_to: filters.to || "",
-        page,
+        scope: showAll ? "all" : "",
+        view: authView ? "auth" : "",
+        page: p,
         limit: PER,
       });
-      setRows(res.data || []);
+      if (id !== reqId.current) return;
+      const incoming = res.data || [];
+      setRows((prev) => (reset ? incoming : [...prev, ...incoming]));
       setTotal(res.total || 0);
       setSummary(res.summary || null);
+      setPage(p);
     } catch (err) {
-      setError(err.message || "Something went wrong");
+      if (id === reqId.current) setError(err.message || "Something went wrong");
     } finally {
-      setLoading(false);
+      if (id === reqId.current) { setLoading(false); setLoadingMore(false); }
     }
   };
 
-  useEffect(() => { load(); }, [page, filters.User, filters.Module, filters.from, filters.to, search]);
+  const load = () => fetchPage(1, true);
 
-  const COLS = ["Time", "User", "Module", "Action", "Detail", "IP Address"];
-  const tableRows = rows.map((r) => ({
-    time: fmtTime(r.created_at),
-    user: r.user_name || "—",
-    module: r.module,
-    action: r.action,
-    detail: r.detail || "—",
-    ip: r.ip_address || "—",
-  }));
+  // Any filter / search / scope change starts again from the newest logs
+  useEffect(() => {
+    fetchPage(1, true);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [filters.User, filters.Module, filters.from, filters.to, search, showAll, authView]);
+
+  const onScroll = (e) => {
+    const el = e.currentTarget;
+    if (loading || loadingMore || rows.length >= total) return;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 80) fetchPage(page + 1, false);
+  };
+
+  const COLS = [
+    "Date & Time",
+    ...(showAll ? ["Industry"] : []),
+    "User", "Email",
+    ...(authView ? ["Event"] : ["Module", "Action", "Detail"]),
+    "IP Address",
+  ];
+
+  // Key order = column order (DataTable renders cells in this order)
+  const tableRows = rows.map((r) => {
+    const cells = { time: fmtDateTime(r.created_at) };
+    if (showAll) cells.industry = r.industry_name || "Untagged (old)";
+    cells.user   = r.user_name || "—";
+    cells.email  = r.user_email || "—";
+    if (authView) {
+      cells.event = r.action === "Login" ? "🟢 Login" : r.action === "Logout" ? "🔴 Logout" : r.action;
+    } else {
+      cells.module = r.module;
+      cells.action = r.action;
+      cells.detail = r.detail || "—";
+    }
+    cells.ip     = showIp(r.ip_address);
+    return cells;
+  });
+
+  const scopeBtn = (active) => ({
+    padding: "7px 16px", borderRadius: 8, cursor: "pointer", fontSize: 12.5, fontWeight: 700,
+    border: `1px solid ${active ? C.green1 : C.border}`,
+    background: active ? C.green1 : C.card,
+    color: active ? "#fff" : C.text,
+  });
 
   return (
     <ReportPage icon="📋" label="Activity Log" description="Full audit trail of all user actions in the system">
+      {isSuperAdmin && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 14 }}>
+          <button style={scopeBtn(scope === "industry")} onClick={() => setScope("industry")}>This Industry</button>
+          <button style={scopeBtn(scope === "all")} onClick={() => setScope("all")}>All Industries</button>
+          <span style={{ fontSize: 12, color: C.muted }}>
+            {scope === "all" ? "Showing logs from every industry (including old untagged logs)" : "Showing logs of the selected industry only"}
+          </span>
+        </div>
+      )}
+      {isSuperAdmin && (
+        <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+          <button style={scopeBtn(view === "all")} onClick={() => setView("all")}>All Activity</button>
+          <button style={scopeBtn(view === "auth")} onClick={() => setView("auth")}>🔐 Login / Logout</button>
+        </div>
+      )}
       {summary && (
         <KpiCards cards={[
           { label: "Total Events", value: String(summary.total_events || 0) },
@@ -1879,13 +1956,13 @@ export function ActivityLogReport() {
       <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16 }}>
         <div style={{ flex: 1, position: "relative" }}>
           <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: C.muted, fontSize: 14 }}>🔍</span>
-          <input placeholder="Search all fields..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+          <input placeholder="Search all fields..." value={search} onChange={(e) => setSearch(e.target.value)}
             style={{ ...inputSt, width: "100%", paddingLeft: 34, fontSize: 13, boxSizing: "border-box" }} />
         </div>
       </div>
       {rows.length > 0 && (
         <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, padding: "16px 20px", marginBottom: 20 }}>
-          <div style={{ fontWeight: 800, fontSize: 13, color: C.text, marginBottom: 14 }}>🕐 Activity Timeline</div>
+          <div style={{ fontWeight: 800, fontSize: 13, color: C.text, marginBottom: 14 }}>🕐 Latest Activity</div>
           {rows.slice(0, 5).map((r, i) => (
             <div key={r.id || i} style={{ display: "flex", gap: 14, marginBottom: 14, position: "relative" }}>
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 20 }}>
@@ -1893,10 +1970,11 @@ export function ActivityLogReport() {
                 {i < 4 && <div style={{ width: 2, flex: 1, background: C.border, marginTop: 4 }} />}
               </div>
               <div style={{ flex: 1 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
-                  <span style={{ fontSize: 11, color: C.muted, fontWeight: 700 }}>{fmtTime(r.created_at)}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 11, color: C.muted, fontWeight: 700 }}>{fmtDateTime(r.created_at)}</span>
                   <span style={{ background: MODULE_COLORS[r.module] || "#f0f4f1", color: MODULE_TEXT[r.module] || C.muted, borderRadius: 20, padding: "1px 8px", fontSize: 11, fontWeight: 700 }}>{r.module}</span>
-                  <span style={{ fontSize: 11, color: C.muted }}>by <b style={{ color: C.text }}>{r.user_name || "—"}</b></span>
+                  {showAll && <span style={{ background: "#eef2ff", color: "#4338ca", borderRadius: 20, padding: "1px 8px", fontSize: 11, fontWeight: 700 }}>{r.industry_name || "Untagged (old)"}</span>}
+                  <span style={{ fontSize: 11, color: C.muted }}>by <b style={{ color: C.text }}>{r.user_name || "—"}</b>{r.user_email ? ` (${r.user_email})` : ""}</span>
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 700, color: C.text }}>{r.action}</div>
                 <div style={{ fontSize: 12, color: C.muted }}>{r.detail}</div>
@@ -1909,8 +1987,23 @@ export function ActivityLogReport() {
       <FilterBar fields={["Date Range", "User", "Module"]} filters={filters} onChange={handle} onRun={load} />
       {loading ? <ReportLoading /> : error ? <ReportError message={error} onRetry={load} /> : (
         <>
-          <DataTable cols={COLS} data={tableRows} />
-          <Pagination total={total} page={page} perPage={PER} onPage={setPage} />
+          <div style={{ fontSize: 12, color: C.muted, margin: "4px 2px 8px" }}>
+            Showing {rows.length} of {total} logs. Scroll down to load older logs.
+          </div>
+          {/* One scroll box for BOTH directions: the horizontal scrollbar now sits at
+              the bottom edge of this box (always visible), not at the end of all rows. */}
+          <style>{`
+            .act-scroll > div { overflow: visible !important; border: none !important; box-shadow: none !important; }
+            .act-scroll thead th { position: sticky; top: 0; z-index: 2; background: #e9f3ea !important; }
+          `}</style>
+          <div ref={scrollRef} onScroll={onScroll} className="act-scroll"
+            style={{ maxHeight: 560, overflow: "auto", borderRadius: 12, border: `1px solid ${C.border}` }}>
+            <DataTable cols={COLS} data={tableRows} />
+            {loadingMore && <div style={{ textAlign: "center", padding: 14, fontSize: 12, color: C.muted }}>Loading older logs...</div>}
+            {!loadingMore && total > 0 && rows.length >= total && (
+              <div style={{ textAlign: "center", padding: 14, fontSize: 12, color: C.muted }}>— End of activity log —</div>
+            )}
+          </div>
         </>
       )}
     </ReportPage>
@@ -1945,4 +2038,4 @@ export default function Reports() {
       <Route path="*"                    element={<Navigate to="profit-loss" replace />} />
     </Routes>
   );
-} 
+}

@@ -506,6 +506,7 @@ try {
        sub_category:           form.subCategory || null,
         variation_template:     form.variationTemplate || null,
      business_location:      form.businessLocation,
+        business_location_id:   locations.find(l => l.name === form.businessLocation)?.id || null,
         warranty:               form.warranty || null,
         item_type:              form.itemType || "Finished Product",
     hsn_code:                form.hsnCode || null,

@@ -192,8 +192,16 @@ export default function Dashboard() {
   const C = useC();
 const { theme } = useTheme();
   const { business } = useBusiness();
-  const [period, setPeriod] = useState("This Month");
+  const [period, setPeriod] = useState("This Year");
   const [mounted, setMounted] = useState(false);
+
+  // Logged-in user's name for the welcome banner (falls back to no name)
+  const displayName = (() => {
+    try {
+      const u = JSON.parse(localStorage.getItem("manod_user") || "{}");
+      return u.name || u.full_name || "";
+    } catch { return ""; }
+  })();
 
   // Turn the selected period into a concrete date range
   function getPeriodRange(p) {
@@ -358,15 +366,24 @@ setSalesData(paddedDays);
         <div style={{ position:"absolute", right:100, bottom:-80, width:180, height:180, borderRadius:"50%", background:"rgba(255,255,255,0.04)" }} />
         <div style={{ position:"relative" }}>
           <div style={{ color:"rgba(255,255,255,0.75)", fontSize:13, marginBottom:4 }}>{today}</div>
-       <h1 style={{ color:"#fff", fontSize:30, fontWeight:900, margin:0 }}>Welcome back, Admin 👋</h1>
+       <h1 style={{ color:"#fff", fontSize:30, fontWeight:900, margin:0 }}>Welcome back{displayName ? `, ${displayName}` : ""}</h1>
          <p style={{ color:"rgba(255,255,255,0.75)", margin:"6px 0 0", fontSize:14 }}>
             Here's your business snapshot for <strong style={{ color:"#fff" }}>{business?.business_name || "Manodtechnologies"}</strong>
           </p>
         </div>
-        <div style={{ display:"flex", gap:8, position:"relative" }}>
-          {["Today","This Week","This Month","This Year"].map(f => (
-            <button key={f} onClick={() => setPeriod(f)} style={{ padding:"8px 18px", borderRadius:24, border:"none", cursor:"pointer", fontSize:13, fontWeight:700, background:period===f?"#fff":"rgba(255,255,255,0.15)", color:period===f?C.btnActive:"#fff", transition:"all 0.2s", boxShadow:period===f?"0 2px 12px rgba(0,0,0,0.15)":"none" }}>{f}</button>
-          ))}
+        <div style={{ display:"flex", flexDirection:"column", alignItems:"flex-end", gap:10, position:"relative" }}>
+          <div style={{ display:"flex", gap:4, background:"rgba(255,255,255,0.12)", padding:4, borderRadius:12, border:"1px solid rgba(255,255,255,0.18)" }}>
+            {["Today","This Week","This Month","This Year"].map(f => (
+              <button key={f} onClick={() => setPeriod(f)} style={{ padding:"8px 18px", borderRadius:9, border:"none", cursor:"pointer", fontSize:13, fontWeight:600, background:period===f?"#fff":"transparent", color:period===f?C.btnActive:"rgba(255,255,255,0.85)", transition:"all 0.2s", boxShadow:period===f?"0 2px 10px rgba(0,0,0,0.15)":"none" }}>{f}</button>
+            ))}
+          </div>
+          <div style={{ fontSize:12, color:"rgba(255,255,255,0.75)", fontWeight:500 }}>
+            {(() => {
+              const { from, to } = getPeriodRange(period);
+              const fmtD = (s) => new Date(s + "T00:00:00").toLocaleDateString("en-IN", { day:"2-digit", month:"short", year:"numeric" });
+              return from === to ? fmtD(from) : `${fmtD(from)} – ${fmtD(to)}`;
+            })()}
+          </div>
         </div>
       </div>
 
@@ -386,7 +403,7 @@ setSalesData(paddedDays);
       {/* ── Charts Row 1 ── */}
       <div style={{ display:"grid", gridTemplateColumns:"2fr 1fr", gap:20, marginBottom:20 }}>
        <Card>
-          <CardHeader title="📈 Sales vs Purchase — Last 7 Days" subtitle="Manodtechnologies (BL0001)"
+          <CardHeader title="Sales vs Purchase — Last 7 Days" subtitle={business?.business_name || ""}
             action={<span style={{ fontSize:12, color:C.muted, background:"#f0fdf4", padding:"4px 12px", borderRadius:20, fontWeight:600 }}>{salesData[0]?.day} – {salesData[salesData.length-1]?.day}</span>} />
      <div style={{ padding:"16px 22px 20px" }}>
            <ResponsiveContainer width="100%" height={280}>
@@ -469,7 +486,7 @@ setSalesData(paddedDays);
         </Card>
 
         <Card>
-          <CardHeader title="📦 Sales by Category" />
+          <CardHeader title="Sales by Category" subtitle="Share of revenue by product category" />
           <div style={{ padding:"16px 22px 20px" }}>
             <ResponsiveContainer width="100%" height={160}>
               <PieChart>
@@ -497,7 +514,7 @@ setSalesData(paddedDays);
       {/* ── Charts Row 2 ── */}
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:20, marginBottom:20 }}>
    <Card>
-          <CardHeader title="📊 Weekly Revenue" subtitle="This week vs returns" />
+          <CardHeader title="Daily Revenue" subtitle="Sales per day — last 7 days" />
           <div style={{ padding:"14px 22px 20px" }}>
             <ResponsiveContainer width="100%" height={180}>
               <BarChart data={salesData} barGap={4}>
@@ -506,14 +523,13 @@ setSalesData(paddedDays);
                 <YAxis tick={{ fontSize:11, fill:C.muted }} tickLine={false} axisLine={false} tickFormatter={v=>`₹${(v/1000).toFixed(0)}k`} />
                 <Tooltip content={<ChartTip />} />
                 <Bar dataKey="sales"   name="Sales"   fill={C.brandMid} radius={[6,6,0,0]} maxBarSize={28} />
-                <Bar dataKey="returns" name="Returns" fill="#fca5a5"    radius={[6,6,0,0]} maxBarSize={28} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </Card>
 
         <Card>
-          <CardHeader title="⚡ Quick Actions" />
+          <CardHeader title="Quick Actions" subtitle="Jump straight to common tasks" />
           <div style={{ padding:"14px 22px 20px" }}>
             <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10 }}>
               {quickActions.map((q, i) => (
@@ -528,7 +544,7 @@ setSalesData(paddedDays);
               ))}
             </div>
          <div style={{ marginTop:16 }}>
-              <div style={{ fontSize:13, fontWeight:700, color:C.text, marginBottom:8 }}>🔔 Alerts</div>
+              <div style={{ fontSize:13, fontWeight:700, color:C.text, marginBottom:8 }}>Stock Alerts</div>
               <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
                 {(stockCounts.out > 0 || stockCounts.low > 0
                   ? [
@@ -557,7 +573,7 @@ setSalesData(paddedDays);
       {/* ── Tables ── */}
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:20, marginBottom:20 }}>
         <Card>
-          <CardHeader title="📋 Recent Sales"
+          <CardHeader title="Recent Sales"
             action={<button onClick={() => go("/sells")} style={{ fontSize:12, fontWeight:700, color:C.brandMid, background:"#f0fdf4", border:"none", cursor:"pointer", padding:"5px 12px", borderRadius:20 }}>View All →</button>} />
           <div style={{ padding:"12px 0 0" }}>
             <table style={{ width:"100%", borderCollapse:"collapse", fontSize:13 }}>
@@ -581,12 +597,12 @@ setSalesData(paddedDays);
         </Card>
 
         <Card>
-          <CardHeader title="🔥 Top Products"
+          <CardHeader title="Top Products"
             action={<button onClick={() => go("/reports/product-sell")} style={{ fontSize:12, fontWeight:700, color:C.brandMid, background:"#f0fdf4", border:"none", cursor:"pointer", padding:"5px 12px", borderRadius:20 }}>Full Report →</button>} />
           <div style={{ padding:"12px 0 0" }}>
             <table style={{ width:"100%", borderCollapse:"collapse", fontSize:13 }}>
               <thead>
-                <tr>{["Product","Sold","Revenue","Trend"].map(h => <th key={h} style={{ padding:"8px 14px", textAlign:"left", fontSize:11, fontWeight:700, color:C.muted, letterSpacing:"0.3px", textTransform:"uppercase", borderBottom:`2px solid ${C.border}` }}>{h}</th>)}</tr>
+                <tr>{["Product","Sold","Revenue"].map(h => <th key={h} style={{ padding:"8px 14px", textAlign:"left", fontSize:11, fontWeight:700, color:C.muted, letterSpacing:"0.3px", textTransform:"uppercase", borderBottom:`2px solid ${C.border}` }}>{h}</th>)}</tr>
               </thead>
               <tbody>
                 {topProducts.map((p, i) => (
@@ -595,11 +611,6 @@ setSalesData(paddedDays);
                     <td style={{ padding:"10px 14px" }}><div style={{ fontWeight:700, color:C.text, fontSize:12 }}>{p.name}</div><div style={{ fontSize:10, color:C.muted }}>{p.sku}</div></td>
                     <td style={{ padding:"10px 14px", color:C.muted, fontWeight:600 }}>{p.sold}</td>
                     <td style={{ padding:"10px 14px", fontWeight:800, color:C.brandMid }}>₹ {p.revenue.toLocaleString("en-IN")}</td>
-                    <td style={{ padding:"10px 14px" }}>
-                      <span style={{ display:"inline-flex", alignItems:"center", gap:3, fontSize:11, fontWeight:700, color:p.up?"#16a34a":C.red, background:p.up?"#dcfce7":"#fee2e2", padding:"3px 8px", borderRadius:20 }}>
-                        {p.up ? <TrendUpIcon size={11}/> : <TrendDownIcon size={11}/>}{p.trend}
-                      </span>
-                    </td>
                   </tr>
                 ))}
               </tbody>

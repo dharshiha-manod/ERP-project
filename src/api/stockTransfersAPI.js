@@ -15,10 +15,14 @@ const handleUnauthorized = () => {
   window.location.href = "/login";
 };
 
-const headers = () => ({
-  "Content-Type": "application/json",
-  Authorization: `Bearer ${getToken()}`,
-});
+const headers = () => {
+  const industryId = localStorage.getItem("manod_active_industry_id");
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${getToken()}`,
+    ...(industryId ? { "X-Industry-Id": industryId } : {}),
+  };
+};
 
 const handleResponse = async (res) => {
   if (res.status === 401) {

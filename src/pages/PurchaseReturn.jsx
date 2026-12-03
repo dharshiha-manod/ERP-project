@@ -116,14 +116,34 @@ function ReturnForm({onSubmit,onCancel,editData=null}){
     }
   },[editData]);
 
+  const prodUrl=(q)=>`/purchases/products/search?q=${encodeURIComponent(q)}${selSup?`&supplier_id=${selSup.id}`:""}${form.parentPurchase?`&purchase_ref=${encodeURIComponent(form.parentPurchase)}`:""}`;
+
+  // supplier maarina → product list reset
+  useEffect(()=>{setProdSugg([]);},[selSup?.id,form.parentPurchase]);
+
+  const [supPurchases,setSupPurchases]=useState([]);
+  useEffect(()=>{
+    if(!selSup){setSupPurchases([]);return;}
+    apiFetch("GET",`/purchases?supplier_id=${selSup.id}&limit=200`)
+      .then(d=>setSupPurchases(d.purchases||d.data||[])).catch(()=>setSupPurchases([]));
+  },[selSup?.id]);
+
   const loadProds=async()=>{
-    if(prodSugg.length===0){setSearchingProd(true);try{const d=await apiFetch("GET","/purchases/products/search?q=");setProdSugg(d.products||[]);}catch{setProdSugg([]);}finally{setSearchingProd(false);}}
+    if(!selSup){showToast("Please select a supplier first","error");return;}
+    if(prodSugg.length===0){setSearchingProd(true);try{const d=await apiFetch("GET",prodUrl(""));setProdSugg(d.products||[]);}catch{setProdSugg([]);}finally{setSearchingProd(false);}}
     setShowProdDrop(true);
   };
-  const searchProd=async(val)=>{setProdSearch(val);setSearchingProd(true);try{const d=await apiFetch("GET",`/purchases/products/search?q=${encodeURIComponent(val)}`);setProdSugg(d.products||[]);setShowProdDrop(true);}catch{setProdSugg([]);}finally{setSearchingProd(false);};};
+  const searchProd=async(val)=>{
+    setProdSearch(val);
+    if(!selSup){showToast("Please select a supplier first","error");return;}
+    setSearchingProd(true);
+    try{const d=await apiFetch("GET",prodUrl(val));setProdSugg(d.products||[]);setShowProdDrop(true);}
+    catch{setProdSugg([]);}finally{setSearchingProd(false);}
+  };
 const selProd=(p)=>{
   const price=parseFloat(p.default_price ?? p.unit_purchase_price ?? p.purchase_price ?? p.selling_price ?? p.default_sell_price ?? 0)||0;
   setProducts(prev=>[...prev,{id:p.id||null,name:p.name,sku:p.sku||"",qty:1,unitPrice:price,subtotal:price}]);
+  if(!form.parentPurchase&&p.last_purchase_ref)set("parentPurchase",p.last_purchase_ref);
   setProdSearch("");setShowProdDrop(false);
 };
   const addManual=()=>{if(!prodSearch.trim())return;setProducts(prev=>[...prev,{name:prodSearch,sku:"",qty:1,unitPrice:0,subtotal:0}]);setProdSearch("");setShowProdDrop(false);};
@@ -136,6 +156,7 @@ const selProd=(p)=>{
 
   const submit=async()=>{
     if(!selSup){showToast("Please select a supplier","error");return;}
+    if(!form.parentPurchase){showToast("Please select the parent purchase","error");return;}
     if(!form.location){showToast("Please select a location","error");return;}
     if(products.length===0){showToast("Please add at least one product","error");return;}
     setSaving(true);
@@ -150,7 +171,10 @@ const selProd=(p)=>{
  items:products.map(p=>({product_id:p.id||null,product_name:p.name,product_sku:p.sku||null,quantity:p.qty,unit_price:p.unitPrice,subtotal:p.subtotal})),
       };
       if(isEdit){await apiFetch("PUT",`/purchase-returns/${editData.id}`,body);showToast("Return updated!","success");}
-      else{await apiFetch("POST","/purchase-returns",body);showToast("Return submitted!","success");}
+      else{
+        const res=await apiFetch("POST","/purchase-returns",body);
+        showToast(res.mail?.sent?`Return submitted & mail sent to ${res.mail.to}`:`Return submitted. Mail not sent: ${res.mail?.error||"unknown"}`,res.mail?.sent?"success":"error");
+      }
       setTimeout(()=>onSubmit(),1200);
     }catch(err){showToast(err.message||"Failed to save","error");}
     finally{setSaving(false);}
@@ -182,7 +206,12 @@ const selProd=(p)=>{
             </div>
           </div>
           <div><label style={LB}>Business Location *</label><select value={form.location} onChange={e=>set("location",e.target.value)} style={INP}><option value="">{locationNames.length===0?"Loading…":"Please Select"}</option>{locationNames.map(l=><option key={l}>{l}</option>)}</select></div>
-          <div><label style={LB}>Parent Purchase</label><input value={form.parentPurchase} onChange={e=>set("parentPurchase",e.target.value)} style={INP} placeholder="e.g. PO-0001"/></div>
+          <div><label style={LB}>Parent Purchase *</label>
+            <select value={form.parentPurchase} onChange={e=>set("parentPurchase",e.target.value)} style={INP}>
+              <option value="">— Select parent purchase —</option>
+              {supPurchases.map(p=><option key={p.id} value={p.reference_no}>{p.reference_no} • ₹{Number(p.grand_total).toFixed(2)}</option>)}
+            </select>
+          </div>
           <div><label style={LB}>Reference No</label><input value={form.refNo} onChange={e=>set("refNo",e.target.value)} style={INP} placeholder="Auto-generated"/></div>
         </div>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16,marginTop:14}}>
@@ -203,7 +232,7 @@ const selProd=(p)=>{
           <div style={{position:"relative",width:"75%"}}>
             <span style={{position:"absolute",left:12,top:"50%",transform:"translateY(-50%)",color:searchingProd?"#f59e0b":"#9ca3af",zIndex:1}}>{searchingProd?"⏳":"🔍"}</span>
             <input value={prodSearch} onChange={e=>searchProd(e.target.value)} onFocus={loadProds} onBlur={()=>setTimeout(()=>setShowProdDrop(false),150)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addManual();}if(e.key==="Escape")setShowProdDrop(false);}} placeholder="Search products from database..." style={{...INP,paddingLeft:38}} autoComplete="off"/>
-            {showProdDrop&&prodSugg.length>0&&<div style={{...DD,maxHeight:260}}>{prodSugg.filter(p=>!prodSearch||p.name?.toLowerCase().includes(prodSearch.toLowerCase())).map((p,i)=><div key={p.id||i} onMouseDown={()=>selProd(p)} style={{...DI,display:"flex",justifyContent:"space-between"}} onMouseEnter={e=>e.currentTarget.style.background="#f0fdf4"} onMouseLeave={e=>e.currentTarget.style.background="#fff"}><div><div style={{fontWeight:600,fontSize:13}}>{p.name}</div>{p.sku&&<div style={{fontSize:11,color:"#9ca3af"}}>SKU: {p.sku}</div>}</div><div style={{fontWeight:600,color:"#16a34a",fontSize:13}}>{(p.default_price ?? p.unit_purchase_price ?? p.purchase_price ?? p.selling_price ?? p.default_sell_price)?`₹${parseFloat(p.default_price ?? p.unit_purchase_price ?? p.purchase_price ?? p.selling_price ?? p.default_sell_price).toFixed(2)}`:"—"}</div></div>)}{prodSearch&&<div onMouseDown={addManual} style={{...DI,color:"#2563eb",fontWeight:600,textAlign:"center",borderTop:"1px solid #f3f4f6"}}>＋ Add "{prodSearch}" manually</div>}</div>}
+            {showProdDrop&&prodSugg.length>0&&<div style={{...DD,maxHeight:260}}>{prodSugg.filter(p=>!prodSearch||p.name?.toLowerCase().includes(prodSearch.toLowerCase())).map((p,i)=><div key={p.id||i} onMouseDown={()=>selProd(p)} style={{...DI,display:"flex",justifyContent:"space-between"}} onMouseEnter={e=>e.currentTarget.style.background="#f0fdf4"} onMouseLeave={e=>e.currentTarget.style.background="#fff"}><div><div style={{fontWeight:600,fontSize:13}}>{p.name}</div>{p.sku&&<div style={{fontSize:11,color:"#9ca3af"}}>SKU: {p.sku}{p.last_purchase_ref&&` • ${p.last_purchase_ref}`}{p.purchased_qty!=null&&` • Purchased: ${Number(p.purchased_qty)}`}</div>}</div>  <div style={{fontWeight:600,color:"#16a34a",fontSize:13}}>{(p.default_price ?? p.unit_purchase_price ?? p.purchase_price ?? p.selling_price ?? p.default_sell_price)?`₹${parseFloat(p.default_price ?? p.unit_purchase_price ?? p.purchase_price ?? p.selling_price ?? p.default_sell_price).toFixed(2)}`:"—"}</div></div>)}{prodSearch&&<div onMouseDown={addManual} style={{...DI,color:"#2563eb",fontWeight:600,textAlign:"center",borderTop:"1px solid #f3f4f6"}}>＋ Add "{prodSearch}" manually</div>}</div>}
           </div>
           <button onClick={addManual} style={{marginLeft:10,background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:8,color:"#2563eb",fontWeight:600,cursor:"pointer",fontSize:13,padding:"0 16px"}}>＋ Add</button>
         </div>
@@ -237,7 +266,7 @@ const selProd=(p)=>{
           Payment Due: <b style={{color:Math.max(0,total-paid)>0?"#dc2626":"#16a34a"}}>{fmtINR(Math.max(0,total-paid))}</b>
           &nbsp;|&nbsp; Status: <b>{paid>=total&&total>0?"Paid":paid>0?"Partial":"Due"}</b>
         </div>
-      </div>
+        </div>
 
       <div style={{display:"flex",justifyContent:"center",gap:12,marginTop:28}}>
         <button onClick={onCancel} style={BG}>Cancel</button>
@@ -255,6 +284,15 @@ export default function PurchaseReturn(){
   const [editData,setEditData]=useState(null);
   const [viewData,setViewData]=useState(null);
   const [confirmDel,setConfirmDel]=useState(null);
+  const [sendingId,setSendingId]=useState(null);
+  const sendMail=async(r)=>{
+    if(sendingId)return;
+    if(!window.confirm(`Email return ${r.return_number||`#${r.id}`} to ${r.supplier_name||"the supplier"}?`))return;
+    setSendingId(r.id);
+    try{const res=await apiFetch("POST",`/purchase-returns/${r.id}/send-to-supplier`,{});showToast(res.message||"Email sent","success");}
+    catch(err){showToast(err.message||"Failed to send email","error");}
+    finally{setSendingId(null);}
+  };
   const [selectedIds,setSelectedIds]=useState([]);
   const [confirmBulkDel,setConfirmBulkDel]=useState(false);
   const [bulkDeleting,setBulkDeleting]=useState(false);
@@ -504,6 +542,7 @@ const statCards=[
                       <td style={{...TD,whiteSpace:"nowrap"}}>
                         <div style={{display:"flex",gap:5}}>
                           <button onClick={async()=>{try{const full=await apiFetch("GET",`/purchase-returns/${r.id}`);setViewData(full.purchaseReturn||full);}catch{setViewData(r);}setView("view");}} title="View" style={IB("#2563eb")}><IconEye/></button>
+                          <button onClick={()=>sendMail(r)} disabled={sendingId===r.id} title="Email to Supplier" style={{...IB("#16a34a"),opacity:sendingId===r.id?0.5:1}}>{sendingId===r.id?"…":"✉"}</button>
                           <button onClick={()=>openEdit(r)} title="Edit" style={IB("#f59e0b")}><IconEdit/></button>
                           <button onClick={()=>setConfirmDel({id:r.id,ref:r.return_number||`#${r.id}`})} title="Delete" style={IB("#dc2626")}><IconDel/></button>
                         </div>

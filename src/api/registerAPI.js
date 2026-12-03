@@ -7,6 +7,7 @@ const BASES = [
 
 async function apiFetch(path, opts = {}) {
   const token = localStorage.getItem("manod_token");
+  const industryId = localStorage.getItem("manod_active_industry_id");
   let lastErr = null;
   for (const base of BASES) {
     try {
@@ -16,6 +17,7 @@ async function apiFetch(path, opts = {}) {
           "Content-Type": "application/json",
           ...(opts.headers || {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(industryId ? { "X-Industry-Id": industryId } : {}),
         },
         signal: AbortSignal.timeout(8000),
       });

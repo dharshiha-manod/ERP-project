@@ -467,6 +467,16 @@ const { clearPermissions, isAdmin } = usePermissions(); // ← isAdmin gates Ind
 const only = (setter) => () => { closeAll(); setter((p) => !p); };
 
   const signOut = () => {
+    // Tell the backend so the logout shows up in the Activity Log.
+    // (fire-and-forget; keepalive lets it finish even while we navigate away)
+    const tokenForLogout = localStorage.getItem("manod_token");
+    if (tokenForLogout) {
+      fetch(`${import.meta.env.VITE_API_URL || "http://localhost:5000"}/api/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenForLogout}` },
+        keepalive: true,
+      }).catch(() => {});
+    }
     localStorage.removeItem("manod_token");
     localStorage.removeItem("manod_user");
     clearPermissions();

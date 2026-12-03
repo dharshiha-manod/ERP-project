@@ -137,7 +137,7 @@ export const deleteTaxRate = async (id) => {
 export const getLocations = async () => {
   try {
     const res = await fetch(`${API_BASE}/locations`, {
-      headers: { 'Authorization': `Bearer ${getToken()}` }
+      headers: { ...industryHeaders() }
     });
     const json = await res.json();
     return json;
@@ -153,7 +153,7 @@ export const createLocation = async (data) => {
       method: 'POST',
       headers: { 
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${getToken()}`
+        ...industryHeaders()
       },
       body: JSON.stringify(data)
     });
@@ -171,7 +171,7 @@ export const updateLocation = async (id, data) => {
       method: 'PUT',
       headers: { 
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${getToken()}`
+        ...industryHeaders()
       },
       body: JSON.stringify(data)
     });
@@ -188,7 +188,7 @@ export const deactivateLocation = async (id) => {
   try {
     const res = await fetch(`${API_BASE}/locations/${id}/deactivate`, {
       method: 'PATCH',
-      headers: { 'Authorization': `Bearer ${getToken()}` }
+      headers: { ...industryHeaders() }
     });
     const json = await res.json();
     return json;
@@ -202,7 +202,7 @@ export const deleteLocation = async (id) => {
   try {
     const res = await fetch(`${API_BASE}/locations/${id}`, {
       method: 'DELETE',
-      headers: { 'Authorization': `Bearer ${getToken()}` }
+      headers: { ...industryHeaders() }
     });
     const json = await res.json();
     return json;

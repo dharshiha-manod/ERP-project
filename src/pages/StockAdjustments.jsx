@@ -360,7 +360,7 @@ function LocationCombo({value, onChange, locations}) {
 }
 
 /* ══ PRODUCT PICKER (shared by Add + Edit) ══ */
-function ProductPicker({items, setItems, allProds, showToast}) {
+function ProductPicker({items, setItems, allProds, showToast, location}) {
   const [q,setQ]       = useState('');
   const [list,setList] = useState(allProds);
   const [open,setOpen] = useState(false);
@@ -383,7 +383,7 @@ function ProductPicker({items, setItems, allProds, showToast}) {
     if(!val.trim()){ setList(allProds); return; }
     setBusy(true);
     tRef.current = setTimeout(async()=>{
-      try { const d=await searchProducts(val); setList(d.products||[]); }
+      try { const d=await searchProducts(val, location); setList(d.products||[]); }
       catch(_){ setList(allProds.filter(p=>p.product_name.toLowerCase().includes(val.toLowerCase())||(p.sku||'').toLowerCase().includes(val.toLowerCase()))); }
       finally { setBusy(false); }
     },250);
@@ -417,12 +417,13 @@ function ProductPicker({items, setItems, allProds, showToast}) {
       <div className="sa-prod-search-wrap" ref={dRef}>
         <span className="sa-prod-search-ico"><IcoSearch /></span>
         <input ref={sRef} className="sa-prod-search-input" value={q} autoComplete="off"
-          placeholder={`Click to browse ${allProds.length} products…`}
+                 placeholder={location ? `Click to browse ${allProds.length} products…` : 'Select a business location first'}
           onChange={e=>search(e.target.value)}
           onFocus={()=>{ setList(allProds); setOpen(true); }} />
         {open && (
           <div className="sa-prod-dropdown">
-            {busy ? <div className="sa-no-res">Searching…</div>
+            {!location ? <div className="sa-no-res">Select a business location first</div>
+              : busy ? <div className="sa-no-res">Searching…</div>
               : list.length===0 ? <div className="sa-no-res">No products found</div>
               : list.map(p=>(
                   <div key={p.id} className="sa-prod-opt" onMouseDown={()=>add(p)}>
@@ -546,9 +547,8 @@ function EditModal({id, onClose, onSaved, showToast}) {
     if(!id) return;
     Promise.all([
       fetchStockAdjustmentById(id),
-      searchProducts(''),
       fetchLocations(),
-    ]).then(([adjD, prodsD, locsD])=>{
+    ]).then(([adjD, locsD])=>{
       const adj = adjD.stockAdjustment;
       setForm({
         location:               adj.location||'',
@@ -569,13 +569,25 @@ function EditModal({id, onClose, onSaved, showToast}) {
         unit_cost:    parseFloat(it.unit_cost)||0,
         subtotal:     parseFloat(it.subtotal)||0,
       })));
-      setAllProds(prodsD.products||[]);
-      setLocations(locsD.locations||[]);
+        setLocations(locsD.locations||[]);
       setLoading(false);
     }).catch(()=>setLoading(false));
   },[id]);
 
-  const save = async () => {
+  // Stock shown in the picker must be the stock AT the selected location
+  const validLoc   = (form && locations.includes(form.location)) ? form.location : '';
+  const prevLocRef = useRef('');
+  useEffect(()=>{
+    if(!validLoc){ setAllProds([]); return; }
+    if(prevLocRef.current && prevLocRef.current!==validLoc){
+      setItems([]);
+      showToast('Location changed — please re-add products','error');
+    }
+    prevLocRef.current = validLoc;
+    searchProducts('', validLoc).then(pd=>setAllProds(pd.products||[])).catch(()=>{});
+  },[validLoc]);
+
+  const save = async (newStatus) => {
 if(!form.location)        { showToast('Location is required','error'); return; }
     if(!form.adjustment_type) { showToast('Type is required','error');     return; }
     if(items.length===0)      { showToast('Add at least one product','error'); return; }
@@ -591,10 +603,11 @@ if(!form.location)        { showToast('Location is required','error'); return; }
     try {
       await updateStockAdjustment(id,{
         ...form,
+        status: (typeof newStatus==='string') ? newStatus : form.status,
         total_amount_recovered: parseFloat(form.total_amount_recovered)||0,
         items: items.map(it=>({ product_id:it.product_id, quantity:parseFloat(it.quantity)||1, unit_cost:parseFloat(it.unit_cost)||0 })),
       });
-      showToast('✅ Adjustment updated successfully','success');
+      showToast(newStatus==='Completed' ? '✅ Approved & stock updated' : '✅ Adjustment updated successfully','success');
       onSaved();
     } catch(err) {
       showToast(err.message||'Update failed','error');
@@ -639,7 +652,7 @@ if(!form.location)        { showToast('Location is required','error'); return; }
               {/* Products */}
               <div style={{marginBottom:18}}>
                 <div style={{fontFamily:'Sora,sans-serif',fontSize:'.84rem',fontWeight:600,color:'var(--g700)',marginBottom:12}}>📦 Products</div>
-                <ProductPicker items={items} setItems={setItems} allProds={allProds} showToast={showToast}/>
+                              <ProductPicker items={items} setItems={setItems} allProds={allProds} showToast={showToast} location={validLoc}/>
               </div>
 
               {/* Bottom */}
@@ -659,9 +672,14 @@ if(!form.location)        { showToast('Location is required','error'); return; }
         {!loading && form && (
           <div className="sa-save-row">
             <button className="sa-save-btn draft" onClick={onClose} disabled={saving}>Cancel</button>
-            <button className="sa-save-btn complete" onClick={save} disabled={saving}>
-              <IcoSave/>{saving?'Saving…':'Save Changes'}
+                       <button className="sa-save-btn draft" onClick={()=>save()} disabled={saving}>
+              {saving?'Saving…':'Save Changes'}
             </button>
+            {form.status!=='Completed' && (
+              <button className="sa-save-btn complete" onClick={()=>save('Completed')} disabled={saving}>
+                <IcoSave/>{saving?'Saving…':'Approve & Complete'}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -704,6 +722,11 @@ export function ListStockAdjustments() {
 
   const stRef = useRef(null);
   const handleSearch = (v)=>{ clearTimeout(stRef.current); stRef.current=setTimeout(()=>{ setSearch(v); setPage(1); },350); };
+
+  const doApprove = async(row)=>{
+    try { await approveStockAdjustment(row.id); showToast(`Approved ${row.reference_no}`); load(); }
+    catch(err){ showToast(err.message,'error'); }
+  };
 
   const doDelete = async()=>{
     if(!confirmDel) return;
@@ -811,6 +834,11 @@ export function ListStockAdjustments() {
                       <button className="sa-icon-btn view" title="View" onClick={()=>setViewId(row.id)}>
                         <IcoEye/>
                       </button>
+                      {row.status!=='Completed' && (
+                        <button className="sa-icon-btn view" title="Approve & Complete" style={{color:'#15803d'}} onClick={()=>doApprove(row)}>
+                          ✔
+                        </button>
+                      )}
                       <button className="sa-icon-btn edit" title="Edit" onClick={()=>setEditId(row.id)}>
                         <IcoEdit/>
                       </button>
@@ -881,10 +909,21 @@ export function AddStockAdjustment() {
   const [toast,showToast]    = useToast();
 
   useEffect(()=>{
-    Promise.all([searchProducts(''), fetchLocations()])
-      .then(([pd,ld])=>{ setAllProds(pd.products||[]); setLocs(ld.locations||[]); })
-      .catch(()=>{});
+    fetchLocations().then(ld=>setLocs(ld.locations||[])).catch(()=>{});
   },[]);
+
+  // Stock shown in the picker must be the stock AT the selected location
+  const validLoc   = locations.includes(form.location) ? form.location : '';
+  const prevLocRef = useRef('');
+  useEffect(()=>{
+    if(!validLoc){ setAllProds([]); return; }
+    if(prevLocRef.current && prevLocRef.current!==validLoc){
+      setItems([]);
+      showToast('Location changed — please re-add products','error');
+    }
+    prevLocRef.current = validLoc;
+    searchProducts('', validLoc).then(pd=>setAllProds(pd.products||[])).catch(()=>{});
+  },[validLoc]);
 
   const save = async(saveStatus)=>{
     if(!form.location)        { showToast('Location is required','error');      return; }
@@ -949,7 +988,7 @@ export function AddStockAdjustment() {
           <div style={{fontFamily:'Sora,sans-serif',fontSize:'.86rem',fontWeight:600,color:'var(--g700)',marginBottom:14}}>
             📦 Products for Adjustment
           </div>
-          <ProductPicker items={items} setItems={setItems} allProds={allProds} showToast={showToast}/>
+          <ProductPicker items={items} setItems={setItems} allProds={allProds} showToast={showToast} location={validLoc}/>
         </div>
 
         <div className="sa-form-section">

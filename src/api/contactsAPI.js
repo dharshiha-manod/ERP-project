@@ -130,6 +130,11 @@ export const getAllGroups = async () => {
   return data.groups;
 };
 
+export const getPriceGroupOptions = async () => {
+  const data = await apiFetch(`${ENDPOINT}/groups/price-groups`);
+  return data.priceGroups;
+};
+
 export const createGroup = async (payload) => {
   return apiFetch(`${ENDPOINT}/groups`, { method: 'POST', body: JSON.stringify(payload) });
 };
@@ -143,29 +148,26 @@ export const deleteGroup = async (id) => {
 };
 
 // ── CSV PARSING HELPER (for Import page) ──
-// Minimal CSV parser sufficient for the contacts template columns.
-// Proper CSV line parser — respects quoted fields, escaped quotes ("") and commas inside quotes
-const parseCSVLine = (line) => {
-  const cells = [];
-  let cur = "";
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+// Handles BOM, quoted fields, escaped quotes ("") and line-breaks inside quotes.
+const parseCSVText = (text) => {
+  const rows = [];
+  let row = [], cur = "", inQuotes = false;
+  const pushCell = () => { row.push(cur.trim()); cur = ""; };
+  const pushRow = () => { pushCell(); if (row.some((c) => c !== "")) rows.push(row); row = []; };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
     if (inQuotes) {
       if (ch === '"') {
-        if (line[i + 1] === '"') { cur += '"'; i++; }
-        else { inQuotes = false; }
-      } else {
-        cur += ch;
-      }
-    } else {
-      if (ch === '"') { inQuotes = true; }
-      else if (ch === ',') { cells.push(cur.trim()); cur = ""; }
-      else { cur += ch; }
-    }
+        if (text[i + 1] === '"') { cur += '"'; i++; } else inQuotes = false;
+      } else cur += ch;
+    } else if (ch === '"') inQuotes = true;
+    else if (ch === ",") pushCell();
+    else if (ch === "\n") pushRow();
+    else if (ch === "\r") { /* ignored */ }
+    else cur += ch;
   }
-  cells.push(cur.trim());
-  return cells;
+  if (cur !== "" || row.length) pushRow();
+  return rows;
 };
 
 export const parseCSVFile = (file) => {
@@ -173,38 +175,18 @@ export const parseCSVFile = (file) => {
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
-        const text = e.target.result;
-        const lines = text.split(/\r?\n/).filter((l) => l.trim());
-        const rows = lines.slice(1).map((line) => {
-          const cells = parseCSVLine(line);
-          return {
-            contactType: cells[0],
-            prefix: cells[1],
-            firstName: cells[2],
-            middleName: cells[3],
-            lastName: cells[4],
-            businessName: cells[5],
-            taxNumber: cells[6],
-            email: cells[7],
-            mobile: cells[8],
-            altPhone: cells[9],
-            city: cells[10],
-            state: cells[11],
-            country: cells[12],
-            addressLine1: cells[13],
-            addressLine2: cells[14],
-            zip: cells[15],
-            contactId: cells[16],
-            payTermNumber: cells[17],
-            payTermType: cells[18],
-            openingBalance: cells[19],
-            customerGroupName: cells[20],
-          };
-        });
+        const text = String(e.target.result || "").replace(/^\uFEFF/, "");
+        const lines = parseCSVText(text);
+        const rows = lines.slice(1).map((cells) => ({
+          contactType: cells[0], prefix: cells[1], firstName: cells[2], middleName: cells[3],
+          lastName: cells[4], businessName: cells[5], taxNumber: cells[6], email: cells[7],
+          mobile: cells[8], altPhone: cells[9], city: cells[10], state: cells[11],
+          country: cells[12], addressLine1: cells[13], addressLine2: cells[14], zip: cells[15],
+          contactId: cells[16], payTermNumber: cells[17], payTermType: cells[18],
+          openingBalance: cells[19], customerGroupName: cells[20],
+        }));
         resolve(rows);
-      } catch (err) {
-        reject(err);
-      }
+      } catch (err) { reject(err); }
     };
     reader.onerror = reject;
     reader.readAsText(file);

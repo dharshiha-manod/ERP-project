@@ -66,8 +66,13 @@ export const fetchAdjustmentStats = () =>
   request('GET', '/stock-adjustments/stats');
 
 // ── PRODUCTS SEARCH (for line-item picker) ────────────────────────────────────
-export const searchProducts = (search = '') =>
-  request('GET', `/stock-adjustments/products${search ? `?search=${encodeURIComponent(search)}` : ''}`);
+export const searchProducts = (search = '', location = '') => {
+  const qs = new URLSearchParams();
+  if (search)   qs.set('search', search);
+  if (location) qs.set('location', location);
+  const s = qs.toString();
+  return request('GET', `/stock-adjustments/products${s ? '?' + s : ''}`);
+};
 
 // ── LOCATIONS DROPDOWN ────────────────────────────────────────────────────────
 export const fetchLocations = () =>

@@ -13,6 +13,7 @@ import {
 import { fetchAllRoles } from "../api/roleApi";
 import { usePermissions } from "../context/PermissionsContext";  // ← NEW: permission checking
 import * as hrmAPI from "../api/hrmAPI";
+import { useBusiness } from "../context/BusinessContext"; // company name for the PDF report
 
 const emptyForm = {
   prefix: "", firstName: "", lastName: "", email: "", isActive: true,
@@ -36,6 +37,7 @@ const TAB_LABELS = { basic: "Basic Info", sales: "Sales", personal: "Personal", 
 export default function Users() {
   // ← NEW: Get permissions
   const { hasPermission, loaded: permsLoaded, isAdmin } = usePermissions();
+  const { business } = useBusiness();
 
   const [users, setUsers] = useState([]);
   const [roles, setRoles] = useState([]);
@@ -50,6 +52,7 @@ export default function Users() {
   const [activeTab, setActiveTab] = useState("basic");
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
+  const [viewUser, setViewUser] = useState(null); // read-only profile card
 
  // Reset password states
   const [showReset, setShowReset] = useState(null);
@@ -124,6 +127,7 @@ const userToForm = (user) => {
     firstName: rest[0] || "",
     lastName: rest.slice(1).join(" "),
     email: user.email,
+    isActive: user.status !== "inactive", // was always true → Edit showed inactive users as Active
     username: user.email,
     role: user.role || "",
     department: user.department || "",
@@ -160,12 +164,10 @@ const openEdit = async (user) => {
 const openView = async (user) => {
   try {
     const full = await fetchUserById(user.id);
-    setForm(userToForm(full));
+    setViewUser(full);
   } catch {
-    setForm(userToForm(user));
+    setViewUser(user);
   }
-  setEditId(user.id); setModalMode("view");
-  setActiveTab("basic"); setShowModal(true);
 };
 
 
@@ -180,6 +182,8 @@ const openView = async (user) => {
       else if (form.password !== form.confirmPassword) e.confirmPassword = "Passwords do not match";
     }
     if (!form.role) e.role = "Role is required";
+    if (form.salesCommission !== "" && (Number(form.salesCommission) < 0 || Number(form.salesCommission) > 100)) e.salesCommission = "Enter a value between 0 and 100";
+    if (form.maxDiscount !== "" && (Number(form.maxDiscount) < 0 || Number(form.maxDiscount) > 100)) e.maxDiscount = "Enter a value between 0 and 100";
     return e;
   };
 const handleSave = async () => {
@@ -187,6 +191,7 @@ const handleSave = async () => {
   if (Object.keys(e).length) {
     setErrors(e);
     if (e.firstName || e.email || e.password || e.confirmPassword || e.role) setActiveTab("basic");
+    else if (e.salesCommission || e.maxDiscount) setActiveTab("sales");
     return;
   }
   try {
@@ -198,6 +203,7 @@ const handleSave = async () => {
       full_name: fullName,
       phone: form.mobile || null,
       role: form.role,
+      status: form.isActive ? "active" : "inactive", // Edit now actually saves Active/Inactive
       department: form.department || null,
       designation: form.designation || null,
       basic_salary: form.basicSalary ? parseFloat(form.basicSalary) : null,
@@ -390,13 +396,73 @@ const handleSave = async () => {
 
   // ────────── EXPORT PDF ──────────
   const exportPDF = () => {
-    const doc = new jsPDF();
-    doc.text("Users List", 14, 15);
+    const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const margin = 40;
+    const company = business?.business_name || "Manod ERP";
+    const now = new Date();
+    const printedOn =
+      now.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) + ", " +
+      now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+    const activeCount = users.filter(u => u.status === "active").length;
+    const inactiveCount = users.length - activeCount;
+
+    // ── Header band (first page) ──
+    doc.setFillColor(26, 71, 49);
+    doc.rect(0, 0, pageW, 78, "F");
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(18);
+    doc.text(company, margin, 34);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(11);
+    doc.text("Users Report", margin, 54);
+    doc.setFontSize(9);
+    doc.text(`Generated: ${printedOn}`, pageW - margin, 34, { align: "right" });
+    doc.text(`Total: ${users.length}   Active: ${activeCount}   Inactive: ${inactiveCount}`, pageW - margin, 54, { align: "right" });
+
+    // ── Table ──
     autoTable(doc, {
-      head: [["Name", "Email", "Role", "Department", "Status"]],
-      body: users.map((u) => [u.full_name, u.email, u.role, u.department || "-", u.status]),
+      startY: 98,
+      margin: { left: margin, right: margin, bottom: 40 },
+      head: [["#", "Name", "Email", "Role", "Department", "Status"]],
+      body: users.map((u, i) => [
+        i + 1,
+        u.full_name || "-",
+        u.email || "-",
+        u.role || "-",
+        u.department || "-",
+        (u.status || "-").charAt(0).toUpperCase() + (u.status || "-").slice(1),
+      ]),
+      theme: "striped",
+      styles: { font: "helvetica", fontSize: 9, cellPadding: 6, textColor: [31, 41, 55], overflow: "linebreak" },
+      headStyles: { fillColor: [45, 106, 79], textColor: 255, fontStyle: "bold" },
+      alternateRowStyles: { fillColor: [244, 249, 246] },
+      columnStyles: { 0: { cellWidth: 28, halign: "center" }, 5: { cellWidth: 55 } },
+      didParseCell: (data) => {
+        if (data.section === "body" && data.column.index === 5) {
+          const isActive = String(data.cell.raw).toLowerCase() === "active";
+          data.cell.styles.fontStyle = "bold";
+          data.cell.styles.textColor = isActive ? [22, 101, 52] : [220, 38, 38];
+        }
+      },
     });
-    doc.save("users.pdf");
+
+    // ── Footer with page numbers on every page ──
+    const pages = doc.internal.getNumberOfPages();
+    for (let p = 1; p <= pages; p++) {
+      doc.setPage(p);
+      doc.setDrawColor(220, 228, 223);
+      doc.line(margin, pageH - 32, pageW - margin, pageH - 32);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(120, 130, 125);
+      doc.text(`${company}  |  Confidential`, margin, pageH - 18);
+      doc.text(`Page ${p} of ${pages}`, pageW - margin, pageH - 18, { align: "right" });
+    }
+
+    doc.save(`Users_Report_${now.toISOString().slice(0, 10)}.pdf`);
   };
 
   const f = (key) => (e) => setForm({ ...form, [key]: e.target.value });
@@ -622,7 +688,16 @@ const handleSave = async () => {
         </div>
       )}
 
-      {/* ── Add / Edit / View Modal ── */}
+      {/* ── View User (read-only profile card) ── */}
+      {viewUser && (
+        <UserViewModal
+          user={viewUser}
+          onClose={() => setViewUser(null)}
+          onEdit={canEdit() ? () => { const target = viewUser; setViewUser(null); openEdit(target); } : null}
+        />
+      )}
+
+      {/* ── Add / Edit Modal ── */}
       {showModal && (
         <div style={overlay}>
           <div style={{ ...modalBox, maxWidth: "700px", maxHeight: "90vh", overflowY: "auto" }}>
@@ -767,11 +842,13 @@ const handleSave = async () => {
                 <div style={row2}>
                   <div style={fieldWrap}>
                     <label style={lbl}>Sales Commission Percentage (%)</label>
-                    <input disabled={modalMode === "view"} type="number" value={form.salesCommission} onChange={f("salesCommission")} style={inp} placeholder="0.00" />
+                    <input disabled={modalMode === "view"} type="number" min="0" max="100" value={form.salesCommission} onChange={f("salesCommission")} style={{ ...inp, borderColor: errors.salesCommission ? "#dc2626" : "#d1d5db" }} placeholder="0.00" />
+                    {errors.salesCommission && <span style={errTxt}>{errors.salesCommission}</span>}
                   </div>
                   <div style={fieldWrap}>
                     <label style={lbl}>Max Sales Discount Percent</label>
-                    <input disabled={modalMode === "view"} type="number" value={form.maxDiscount} onChange={f("maxDiscount")} style={inp} placeholder="0.00" />
+                    <input disabled={modalMode === "view"} type="number" min="0" max="100" value={form.maxDiscount} onChange={f("maxDiscount")} style={{ ...inp, borderColor: errors.maxDiscount ? "#dc2626" : "#d1d5db" }} placeholder="0.00" />
+                    {errors.maxDiscount && <span style={errTxt}>{errors.maxDiscount}</span>}
                   </div>
                 </div>
                 <div style={fieldWrap}>
@@ -928,3 +1005,111 @@ const inp = { padding: "8px 12px", borderRadius: "8px", border: "1px solid #d1d5
 const row2 = { display: "flex", gap: "14px", marginBottom: "14px" };
 const row3 = { display: "flex", gap: "14px", marginBottom: "14px" };
 const errTxt = { fontSize: "11px", color: "#dc2626" };
+
+// ── Read-only user profile card (used by the "View" button) ──────────
+const dash = (v) => (v === null || v === undefined || String(v).trim() === "" ? "—" : v);
+const fmtDate = (v) => {
+  if (!v) return "—";
+  const d = new Date(String(v).slice(0, 10) + "T00:00:00");
+  return isNaN(d) ? "—" : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+};
+const maskAcc = (n) => (n ? "•••• " + String(n).slice(-4) : "—");
+const initialsOf = (name) =>
+  (name || "?").trim().split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+
+function ViewField({ label, value }) {
+  return (
+    <div style={{ minWidth: 0 }}>
+      <div style={{ fontSize: "11px", fontWeight: 600, color: "#6b7280", textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: "3px" }}>{label}</div>
+      <div style={{ fontSize: "14px", color: "#1e2d1e", fontWeight: 500, wordBreak: "break-word" }}>{value}</div>
+    </div>
+  );
+}
+
+function ViewSection({ title, children }) {
+  return (
+    <div style={{ border: "1px solid #eaf1ec", borderRadius: "12px", padding: "16px 18px", background: "#fff" }}>
+      <div style={{ fontSize: "13px", fontWeight: 700, color: "#2d6a4f", marginBottom: "14px", paddingBottom: "8px", borderBottom: "1px solid #f0f4f1" }}>{title}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px 18px" }}>{children}</div>
+    </div>
+  );
+}
+
+function UserViewModal({ user, onClose, onEdit }) {
+  const isActive = user.status !== "inactive";
+  const roleColors = user.role === "admin" ? ["#dcfce7", "#166534"] : user.role === "manager" ? ["#dbeafe", "#1d4ed8"] : ["#fef9c3", "#854d0e"];
+  const pct = (v) => (v === null || v === undefined || v === "" ? "—" : `${Number(v)}%`);
+  const salary = user.basic_salary != null && user.basic_salary !== ""
+    ? `₹ ${Number(user.basic_salary).toLocaleString("en-IN")} / ${(user.salary_period || "Per Month").replace("Per ", "")}`
+    : "—";
+
+  return (
+    <div style={overlay} onClick={onClose}>
+      <div style={{ ...modalBox, padding: 0, maxWidth: "780px", maxHeight: "90vh", overflowY: "auto" }} onClick={(e) => e.stopPropagation()}>
+        {/* Header */}
+        <div style={{ background: "linear-gradient(135deg,#1a4731,#2d6a4f)", padding: "26px 30px", borderRadius: "16px 16px 0 0", display: "flex", alignItems: "center", gap: "18px", position: "relative" }}>
+          <div style={{ width: 66, height: 66, borderRadius: "50%", background: "rgba(255,255,255,0.18)", border: "2px solid rgba(255,255,255,0.45)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "24px", fontWeight: 800, flexShrink: 0 }}>
+            {initialsOf(user.full_name || user.email)}
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ color: "#fff", fontSize: "22px", fontWeight: 800 }}>{user.full_name || user.email}</div>
+            <div style={{ color: "rgba(255,255,255,0.8)", fontSize: "13px", marginTop: "2px" }}>{user.email}</div>
+            <div style={{ display: "flex", gap: "8px", marginTop: "10px", flexWrap: "wrap" }}>
+              <span style={{ padding: "3px 12px", borderRadius: "20px", fontSize: "12px", fontWeight: 700, background: roleColors[0], color: roleColors[1] }}>{user.role || "-"}</span>
+              <span style={{ padding: "3px 12px", borderRadius: "20px", fontSize: "12px", fontWeight: 700, background: isActive ? "#dcfce7" : "#fef2f2", color: isActive ? "#166534" : "#dc2626" }}>{isActive ? "Active" : "Inactive"}</span>
+            </div>
+          </div>
+          <button onClick={onClose} aria-label="Close" style={{ position: "absolute", top: 14, right: 18, border: "none", background: "rgba(255,255,255,0.15)", color: "#fff", width: 32, height: 32, borderRadius: "50%", fontSize: "18px", cursor: "pointer" }}>×</button>
+        </div>
+
+        <div style={{ padding: "22px 30px 26px", background: "#f8fbf9", borderRadius: "0 0 16px 16px" }}>
+          {/* Quick stats */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "12px", marginBottom: "18px" }}>
+            {[
+              { label: "Sales Commission", value: pct(user.sales_commission_pct) },
+              { label: "Max Sales Discount", value: pct(user.max_discount_pct) },
+              { label: "Basic Salary", value: salary },
+            ].map((s) => (
+              <div key={s.label} style={{ background: "#fff", border: "1px solid #eaf1ec", borderRadius: "12px", padding: "14px 16px" }}>
+                <div style={{ fontSize: "11px", fontWeight: 600, color: "#6b7280", textTransform: "uppercase", letterSpacing: "0.4px" }}>{s.label}</div>
+                <div style={{ fontSize: "18px", fontWeight: 800, color: "#1e2d1e", marginTop: "4px" }}>{s.value}</div>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ display: "grid", gap: "14px" }}>
+            <ViewSection title="Contact & Employment">
+              <ViewField label="Email" value={dash(user.email)} />
+              <ViewField label="Mobile" value={dash(user.phone)} />
+              <ViewField label="Department" value={dash(user.department)} />
+              <ViewField label="Designation" value={dash(user.designation)} />
+              <ViewField label="Member Since" value={fmtDate(user.created_at)} />
+            </ViewSection>
+
+            <ViewSection title="Personal Details">
+              <ViewField label="Date of Birth" value={fmtDate(user.dob)} />
+              <ViewField label="Gender" value={dash(user.gender)} />
+              <ViewField label="Marital Status" value={dash(user.marital_status)} />
+              <div />
+              <ViewField label="Permanent Address" value={dash(user.permanent_address)} />
+              <ViewField label="Current Address" value={dash(user.current_address)} />
+            </ViewSection>
+
+            <ViewSection title="Bank Details">
+              <ViewField label="Account Holder" value={dash(user.account_holder)} />
+              <ViewField label="Account Number" value={maskAcc(user.account_number)} />
+              <ViewField label="Bank Name" value={dash(user.bank_name)} />
+              <ViewField label="Bank Identifier Code" value={dash(user.bank_code)} />
+              <ViewField label="Branch" value={dash(user.branch)} />
+            </ViewSection>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "20px" }}>
+            {onEdit && <button onClick={onEdit} style={secondaryBtnStyle}>✏️ Edit User</button>}
+            <button onClick={onClose} style={primaryBtnStyle}>Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ import {
   getAllContacts, getContactById as apiGetContactById, createContact as apiCreateContact, updateContact as apiUpdateContact,
   deleteContact as apiDeleteContact, getContactStats, getAllGroups, createGroup as apiCreateGroup,
   updateGroup as apiUpdateGroup, deleteGroup as apiDeleteGroup, importContacts as apiImportContacts, parseCSVFile,
+  getPriceGroupOptions,
   getContactOutstanding as apiGetContactOutstanding, recordContactPayment as apiRecordContactPayment,
   getContactStatement as apiGetContactStatement, recordSalesPayment as apiRecordSalesPayment,
 } from "../api/contactsAPI";
@@ -102,8 +103,10 @@ const pageTitle = { margin: 0, fontSize: 24, fontWeight: 700, color: "#1a202c" }
 const pageSubtitle = { fontSize: 13, color: "#718096" };
 const card = { background: "#fff", borderRadius: 10, padding: 24, boxShadow: "0 1px 4px rgba(0,0,0,0.08)", marginBottom: 20 };
 const tbl = { width: "100%", borderCollapse: "collapse", fontSize: 13 };
-const th = { padding: "11px 12px", textAlign: "left", fontWeight: 600, color: "#374151", borderBottom: "2px solid #e5e7eb" };
-const td = { padding: "11px 12px", borderBottom: "1px solid #f3f4f6", color: "#374151", wordBreak: "break-word" };  
+const th = { padding: "12px 14px", textAlign: "left", fontWeight: 600, fontSize: 12, textTransform: "uppercase", letterSpacing: "0.03em", color: "#4b5563", borderBottom: "2px solid #e5e7eb", whiteSpace: "nowrap", background: "#f8faf9" };
+const td = { padding: "12px 14px", borderBottom: "1px solid #f3f4f6", color: "#374151", verticalAlign: "middle" };
+const idChip = { background: "#f1f5f9", color: "#475569", borderRadius: 6, padding: "2px 8px", fontSize: 12, fontWeight: 600, fontFamily: "ui-monospace, Consolas, monospace", whiteSpace: "nowrap" };
+const mutedTxt = { color: "#9ca3af" };
 const emptyCell = { textAlign: "center", padding: 40, color: "#9ca3af", fontSize: 14 };
 const pgBtn = { border: "1px solid #d1d5db", background: "#fff", borderRadius: 4, padding: "5px 14px", cursor: "pointer", fontSize: 13, color: "#4a5568" };
 const tableFooter = { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 16, fontSize: 13, color: "#6b7280", flexWrap: "wrap", gap: 10 };
@@ -120,13 +123,21 @@ const hoverCss = `.tr-hover:hover td { background: #f7fafc !important; } input:f
 
 // ─── Modal field styles (defined OUTSIDE components to avoid remount) ─────────
 const modalInp = {
-  border: "1px solid #d1d5db", borderRadius: 6, padding: "9px 12px",
-  fontSize: 13, width: "100%", boxSizing: "border-box", outline: "none",
-  transition: "border-color 0.15s",
+  border: "1px solid #d1d5db", borderRadius: 8, padding: "0 12px", height: 40,
+  fontSize: 14, color: "#111827", background: "#fff",
+  width: "100%", boxSizing: "border-box", outline: "none",
+  transition: "border-color 0.15s, box-shadow 0.15s",
 };
-const modalLbl = { display: "block", fontWeight: 600, marginBottom: 5, fontSize: 12, color: "#6b7280", textTransform: "uppercase", letterSpacing: "0.04em" };
+const SELECT_ARROW = "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>\")";
+const modalSel = {
+  ...modalInp, appearance: "none", WebkitAppearance: "none", MozAppearance: "none",
+  backgroundImage: SELECT_ARROW, backgroundRepeat: "no-repeat", backgroundPosition: "right 12px center",
+  paddingRight: 36, cursor: "pointer",
+};
+const modalLbl = { display: "block", fontWeight: 600, marginBottom: 6, fontSize: 13, color: "#374151" };
 const iconBox = { padding: "9px 10px", border: "1px solid #d1d5db", borderRight: "none", borderRadius: "6px 0 0 6px", background: "#f9fafb", fontSize: 14, display: "flex", alignItems: "center" };
-const iconInp = { ...modalInp, borderRadius: "0 6px 6px 0", borderLeft: "none" };
+const iconInp = { ...modalInp, paddingLeft: 40 };
+const iconSel = { ...modalSel, paddingLeft: 40 };
 
 // ─── Export Button Bar ────────────────────────────────────────────────────────
 function ExportBar({ onCSV, onExcel, onPrint, onPDF, columns, colVisible, setColVisible }) {
@@ -195,40 +206,85 @@ function TableControls({ showEntries, setShowEntries, search, setSearch }) {
 }
 
 // ─── Dashboard Cards ──────────────────────────────────────────────────────────
-function DashboardCards({ stats, onCardClick, activeCard }) {
-  if (!stats) return null;
-  const cards = [
-    { key: "suppliers", label: "TOTAL SUPPLIERS", value: stats.totalSuppliers, color: "#16a34a" },
-    { key: "customers", label: "TOTAL CUSTOMERS", value: stats.totalCustomers, color: "#2563eb" },
-    { key: "due", label: "TOTAL PURCHASE DUE", value: `₹${Number(stats.totalPurchaseDue || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`, color: "#dc2626" },
-    { key: "groups", label: "CUSTOMER GROUPS", value: stats.totalCustomerGroups, color: "#7c3aed" },
-  ];
+const inr = (v) => `₹${Number(v || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function DashboardCards({ stats, kind = "supplier", loading }) {
+  const s = stats || {};
+  const cards = kind === "customer"
+    ? [
+        { key: "customers", label: "TOTAL CUSTOMERS", value: s.totalCustomers ?? 0, color: "#2563eb", hint: "Customers in this industry" },
+        { key: "groups", label: "CUSTOMER GROUPS", value: s.totalCustomerGroups ?? 0, color: "#7c3aed", hint: "Price rules for Sales / POS" },
+        { key: "ungrouped", label: "WITHOUT A GROUP", value: s.customersWithoutGroup ?? 0, color: "#d97706", hint: "Billed at default price" },
+        { key: "advance", label: "CUSTOMER ADVANCE", value: inr(s.totalCustomerAdvance), color: "#16a34a", hint: "Prepaid, not yet adjusted" },
+      ]
+    : [
+        { key: "suppliers", label: "TOTAL SUPPLIERS", value: s.totalSuppliers ?? 0, color: "#16a34a", hint: "Suppliers in this industry" },
+        { key: "due", label: "TOTAL PURCHASE DUE", value: inr(s.totalPurchaseDue), color: "#dc2626", hint: "Unpaid purchase bills" },
+        { key: "retdue", label: "PURCHASE RETURN DUE", value: inr(s.totalPurchaseReturnDue), color: "#d97706", hint: "Refunds pending from suppliers" },
+      ];
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14, marginBottom: 18 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 14, marginBottom: 18 }}>
       {cards.map((c) => (
-        <div
-          key={c.key}
-          onClick={onCardClick ? () => onCardClick(c.key) : undefined}
-          style={{
-            background: "#fff", borderRadius: 10, padding: "18px 20px",
-            boxShadow: activeCard === c.key ? `0 0 0 2px ${c.color}` : "0 1px 4px rgba(0,0,0,0.08)",
-            cursor: onCardClick ? "pointer" : "default",
-            borderLeft: `4px solid ${c.color}`,
-          }}
-        >
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#9ca3af", letterSpacing: "0.04em" }}>{c.label}</div>
-          <div style={{ fontSize: 24, fontWeight: 700, color: "#1a202c", marginTop: 4 }}>{c.value}</div>
+        <div key={c.key} style={{ background: "#fff", borderRadius: 12, padding: "16px 20px", boxShadow: "0 1px 4px rgba(0,0,0,0.08)", borderLeft: `4px solid ${c.color}` }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#9ca3af", letterSpacing: "0.05em" }}>{c.label}</div>
+          <div style={{ fontSize: 26, fontWeight: 700, color: "#111827", marginTop: 4 }}>{loading && !stats ? "…" : c.value}</div>
+          <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>{c.hint}</div>
         </div>
       ))}
     </div>
   );
 }
 
+function NameCell({ c }) {
+  const initial = (c.name || "?").trim().charAt(0).toUpperCase();
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 150 }}>
+      <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#dcfce7", color: "#15803d", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 13, flexShrink: 0 }}>{initial}</div>
+      <div style={{ lineHeight: 1.25 }}>
+        <div style={{ fontWeight: 600, color: "#111827" }}>{c.name}</div>
+        {c.businessName && c.businessName !== c.name && <div style={{ fontSize: 12, ...mutedTxt }}>{c.businessName}</div>}
+      </div>
+    </div>
+  );
+}
+
 // ─── ADD / EDIT CONTACT MODAL ─────────────────────────────────────────────────
-function FieldBox({ label, required, children }) {
+function FieldBox({ label, required, hint, children }) {
   return (
     <div>
-      <label style={modalLbl}>{label}{required && <span style={{ color: "#e53e3e" }}> *</span>}</label>
+      <label style={modalLbl}>{label}{required && <span style={{ color: "#dc2626" }}> *</span>}</label>
+      {children}
+      {hint && <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 5 }}>{hint}</div>}
+    </div>
+  );
+}
+
+const ICON_PATHS = {
+  mobile: <><rect x="7" y="2" width="10" height="20" rx="2" /><line x1="11" y1="18" x2="13" y2="18" /></>,
+  phone: <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" />,
+  landline: <><rect x="3" y="9" width="18" height="11" rx="2" /><path d="M6 9V7a6 6 0 0 1 12 0v2" /><circle cx="12" cy="14.5" r="1.5" /></>,
+  mail: <><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M22 7l-10 7L2 7" /></>,
+  user: <><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></>,
+  userPlus: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><line x1="19" y1="8" x2="19" y2="14" /><line x1="22" y1="11" x2="16" y2="11" /></>,
+  edit: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></>,
+  x: <><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></>,
+  check: <polyline points="20 6 9 17 4 12" />,
+};
+
+function Icon({ name, size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+      {ICON_PATHS[name]}
+    </svg>
+  );
+}
+
+// Icon (or a short symbol like ₹) sitting INSIDE the left edge of the field
+function IconField({ icon, children }) {
+  return (
+    <div style={{ position: "relative" }}>
+      <span style={{ position: "absolute", left: 13, top: 0, bottom: 0, display: "flex", alignItems: "center", color: "#9ca3af", pointerEvents: "none", fontWeight: 700, fontSize: 14 }}>
+        {ICON_PATHS[icon] ? <Icon name={icon} /> : icon}
+      </span>
       {children}
     </div>
   );
@@ -306,38 +362,47 @@ function AddContactModal({ defaultType, onSave, onClose, editContact, groups }) 
   };
 
   const tabStyle = (active) => ({
-    padding: "9px 20px", fontSize: 13, fontWeight: 600, cursor: "pointer", border: "none",
-    borderBottom: active ? "2px solid #16a34a" : "2px solid transparent",
-    background: "none", color: active ? "#16a34a" : "#6b7280", transition: "all 0.15s",
+    padding: "10px 18px", fontSize: 13.5, fontWeight: 600, cursor: "pointer", border: "none",
+    borderBottom: active ? "2px solid #16a34a" : "2px solid transparent", marginBottom: -1,
+    background: "none", color: active ? "#15803d" : "#6b7280", transition: "all 0.15s",
   });
 
   return (
     <div style={overlayStyle}>
       <div style={{
-        background: "#fff", borderRadius: 14, width: "min(780px, 96vw)",
-        maxHeight: "92vh", overflowY: "auto", boxShadow: "0 24px 64px rgba(0,0,0,0.2)",
+        background: "#fff", borderRadius: 16, width: "min(800px, 96vw)",
+        maxHeight: "92vh", overflow: "hidden", boxShadow: "0 24px 64px rgba(0,0,0,0.22)",
         position: "relative", display: "flex", flexDirection: "column",
       }}>
         {/* Header */}
-        <div style={{ padding: "24px 28px 0", borderBottom: "1px solid #f3f4f6" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: "#1a202c" }}>
-                {isEdit ? "✎ Edit Contact" : "＋ Add New Contact"}
-              </h3>
-              <p style={{ margin: "4px 0 0", fontSize: 13, color: "#9ca3af" }}>Fill in the contact details below</p>
+        <div style={{ padding: "22px 28px 0", borderBottom: "1px solid #e5e7eb" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+              <div style={{ width: 44, height: 44, borderRadius: 12, background: "#f0fdf4", color: "#16a34a", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <Icon name={isEdit ? "edit" : "userPlus"} size={22} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 19, fontWeight: 700, color: "#111827", letterSpacing: "-0.01em" }}>
+                  {isEdit ? "Edit Contact" : "Add New Contact"}
+                </h3>
+                <p style={{ margin: "3px 0 0", fontSize: 13, color: "#6b7280" }}>
+                  {isEdit ? "Update the contact details below" : "Fill in the contact details below"}
+                </p>
+              </div>
             </div>
-            <button onClick={onClose} style={{ background: "#f3f4f6", border: "none", borderRadius: 8, width: 32, height: 32, fontSize: 18, cursor: "pointer", color: "#6b7280", display: "flex", alignItems: "center", justifyContent: "center", lineHeight: 1 }}>×</button>
+            <button onClick={onClose} aria-label="Close" style={{ background: "#f3f4f6", border: "none", borderRadius: 8, width: 34, height: 34, cursor: "pointer", color: "#6b7280", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Icon name="x" size={16} />
+            </button>
           </div>
-          <div style={{ display: "flex", gap: 0 }}>
+          <div style={{ display: "flex", gap: 4 }}>
             {[["basic", "Basic Info"], ["details", "Financial Details"], ["address", "Address & More"]].map(([key, label]) => (
               <button key={key} style={tabStyle(activeTab === key)} onClick={() => setActiveTab(key)}>{label}</button>
             ))}
           </div>
         </div>
 
-        {/* Body */}
-        <div style={{ padding: "20px 28px", flex: 1 }}>
+        {/* Body (scrolls; header + footer stay fixed) */}
+        <div style={{ padding: "22px 28px", flex: 1, minHeight: 0, overflowY: "auto" }}>
           {errorMsg && (
             <div style={{ background: "#fef2f2", color: "#dc2626", border: "1px solid #fecaca", borderRadius: 8, padding: "10px 16px", fontSize: 13, marginBottom: 18, display: "flex", alignItems: "center", gap: 8 }}>
               ⚠ {errorMsg}
@@ -348,23 +413,25 @@ function AddContactModal({ defaultType, onSave, onClose, editContact, groups }) 
             <div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16, marginBottom: 18 }}>
                 <FieldBox label="Contact Type" required>
-                  <select value={contactType} onChange={(e) => setContactType(e.target.value)} style={modalInp}>
+                  <select value={contactType} onChange={(e) => setContactType(e.target.value)} style={modalSel}>
                     <option>Suppliers</option><option>Customers</option><option>Both</option>
                   </select>
                 </FieldBox>
                 <FieldBox label="Contact Mode">
-                  <div style={{ display: "flex", gap: 0, border: "1px solid #d1d5db", borderRadius: 6, overflow: "hidden" }}>
+                  <div style={{ display: "flex", gap: 4, padding: 3, height: 40, boxSizing: "border-box", background: "#f3f4f6", borderRadius: 8 }}>
                     {[["Individual", true], ["Business", false]].map(([label, val]) => (
                       <button key={label} type="button" onClick={() => setIndividual(val)}
-                        style={{ flex: 1, padding: "9px 0", border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600, transition: "all 0.15s", background: individual === val ? "#16a34a" : "#fff", color: individual === val ? "#fff" : "#6b7280" }}>
+                        style={{ flex: 1, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600, borderRadius: 6, transition: "all 0.15s",
+                          background: individual === val ? "#fff" : "transparent",
+                          color: individual === val ? "#15803d" : "#6b7280",
+                          boxShadow: individual === val ? "0 1px 3px rgba(0,0,0,0.12)" : "none" }}>
                         {label}
                       </button>
                     ))}
                   </div>
                 </FieldBox>
-                <FieldBox label="Contact ID">
-                  <input value={contactId} onChange={(e) => setContactId(e.target.value)} placeholder="Auto-generated if empty" style={modalInp} disabled={isEdit} />
-                  <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 3 }}>Leave empty to auto-generate</div>
+                <FieldBox label="Contact ID" hint="Leave empty to auto-generate">
+                  <input value={contactId} onChange={(e) => setContactId(e.target.value)} placeholder="Auto-generated if empty" style={{ ...modalInp, ...(isEdit ? { background: "#f9fafb", color: "#6b7280" } : {}) }} disabled={isEdit} />
                 </FieldBox>
               </div>
 
@@ -379,7 +446,7 @@ function AddContactModal({ defaultType, onSave, onClose, editContact, groups }) 
               {individual && (
                 <div style={{ display: "grid", gridTemplateColumns: "100px 1fr 1fr 1fr", gap: 12, marginBottom: 18 }}>
                   <FieldBox label="Prefix">
-                    <select value={prefix} onChange={(e) => setPrefix(e.target.value)} style={modalInp}>
+                    <select value={prefix} onChange={(e) => setPrefix(e.target.value)} style={modalSel}>
                       <option value="">—</option>
                       <option>Mr.</option><option>Mrs.</option><option>Ms.</option><option>Dr.</option>
                     </select>
@@ -400,44 +467,39 @@ function AddContactModal({ defaultType, onSave, onClose, editContact, groups }) 
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 18 }}>
                 <FieldBox label="Mobile" required>
-                  <div style={{ display: "flex" }}>
-                    <span style={iconBox}>📱</span>
-                    <input value={mobile} onChange={(e) => setMobile(e.target.value)} placeholder="Mobile number" style={iconInp} />
-                  </div>
+                  <IconField icon="mobile">
+                    <input type="tel" value={mobile} onChange={(e) => setMobile(e.target.value)} placeholder="Mobile number" style={iconInp} />
+                  </IconField>
                 </FieldBox>
                 <FieldBox label="Alternate Number">
-                  <div style={{ display: "flex" }}>
-                    <span style={iconBox}>📞</span>
-                    <input value={altPhone} onChange={(e) => setAltPhone(e.target.value)} placeholder="Alternate contact" style={iconInp} />
-                  </div>
+                  <IconField icon="phone">
+                    <input type="tel" value={altPhone} onChange={(e) => setAltPhone(e.target.value)} placeholder="Alternate contact" style={iconInp} />
+                  </IconField>
                 </FieldBox>
                 <FieldBox label="Landline">
-                  <div style={{ display: "flex" }}>
-                    <span style={iconBox}>☎️</span>
-                    <input value={landline} onChange={(e) => setLandline(e.target.value)} placeholder="Landline number" style={iconInp} />
-                  </div>
+                  <IconField icon="landline">
+                    <input type="tel" value={landline} onChange={(e) => setLandline(e.target.value)} placeholder="Landline number" style={iconInp} />
+                  </IconField>
                 </FieldBox>
                 <FieldBox label="Email Address">
-                  <div style={{ display: "flex" }}>
-                    <span style={iconBox}>✉️</span>
-                    <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@example.com" style={iconInp} />
-                  </div>
+                  <IconField icon="mail">
+                    <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@example.com" style={iconInp} />
+                  </IconField>
                 </FieldBox>
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
                 {(contactType === "Customers" || contactType === "Both") && (
                   <FieldBox label="Customer Group">
-                    <select value={customerGroupId} onChange={(e) => setCustomerGroupId(e.target.value)} style={modalInp}>
+                    <select value={customerGroupId} onChange={(e) => setCustomerGroupId(e.target.value)} style={modalSel}>
                       <option value="">No group</option>
                       {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
                     </select>
                   </FieldBox>
                 )}
-             <FieldBox label="Assigned To">
-                  <div style={{ display: "flex" }}>
-                    <span style={iconBox}>👤</span>
-                    <select value={assignedTo} onChange={(e) => setAssignedTo(e.target.value)} style={iconInp}>
+                <FieldBox label="Assigned To">
+                  <IconField icon="user">
+                    <select value={assignedTo} onChange={(e) => setAssignedTo(e.target.value)} style={iconSel}>
                       <option value="">Select sales person</option>
                       {users.map((u) => (
                         <option key={u.id} value={u.full_name || u.name}>
@@ -445,7 +507,7 @@ function AddContactModal({ defaultType, onSave, onClose, editContact, groups }) 
                         </option>
                       ))}
                     </select>
-                  </div>
+                  </IconField>
                 </FieldBox>
               </div>
             </div>
@@ -459,7 +521,7 @@ function AddContactModal({ defaultType, onSave, onClose, editContact, groups }) 
                   <input value={taxNumber} onChange={(e) => setTaxNumber(e.target.value)} placeholder="e.g. 33ABCDE1234F1Z5" style={modalInp} />
                 </FieldBox>
                 <FieldBox label="Pay Term">
-                  <select value={payTerm} onChange={(e) => setPayTerm(e.target.value)} style={modalInp}>
+                  <select value={payTerm} onChange={(e) => setPayTerm(e.target.value)} style={modalSel}>
                     <option value="">No specific term</option>
                     <option>7 days</option><option>15 days</option><option>30 days</option>
                     <option>45 days</option><option>60 days</option><option>90 days</option>
@@ -470,16 +532,14 @@ function AddContactModal({ defaultType, onSave, onClose, editContact, groups }) 
               <SectionDivider label="Opening Balances" />
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 18 }}>
                 <FieldBox label="Opening Balance (₹)">
-                  <div style={{ display: "flex" }}>
-                    <span style={{ ...iconBox, fontWeight: 700, fontSize: 13, minWidth: 36, justifyContent: "center" }}>₹</span>
+                  <IconField icon="₹">
                     <input value={openingBalance} onChange={(e) => setOpeningBalance(e.target.value)} placeholder="0.00" type="number" min="0" style={iconInp} />
-                  </div>
+                  </IconField>
                 </FieldBox>
                 <FieldBox label="Credit Limit (₹)">
-                  <div style={{ display: "flex" }}>
-                    <span style={{ ...iconBox, fontWeight: 700, fontSize: 13, minWidth: 36, justifyContent: "center" }}>₹</span>
+                  <IconField icon="₹">
                     <input value={creditLimit} onChange={(e) => setCreditLimit(e.target.value)} placeholder="0.00" type="number" min="0" style={iconInp} />
-                  </div>
+                  </IconField>
                 </FieldBox>
               </div>
 
@@ -532,17 +592,23 @@ function AddContactModal({ defaultType, onSave, onClose, editContact, groups }) 
         </div>
 
         {/* Footer */}
-        <div style={{ padding: "16px 28px", borderTop: "1px solid #f3f4f6", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#fafafa", borderRadius: "0 0 14px 14px" }}>
-          <div style={{ display: "flex", gap: 8 }}>
-            {["basic", "details", "address"].map((tab) => (
-              <div key={tab} style={{ width: 8, height: 8, borderRadius: "50%", background: activeTab === tab ? "#16a34a" : "#d1d5db", cursor: "pointer", transition: "background 0.15s" }} onClick={() => setActiveTab(tab)} />
-            ))}
+        <div style={{ padding: "14px 28px", borderTop: "1px solid #e5e7eb", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#f9fafb" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <div style={{ display: "flex", gap: 6 }}>
+              {["basic", "details", "address"].map((tab) => (
+                <div key={tab} onClick={() => setActiveTab(tab)}
+                  style={{ width: activeTab === tab ? 20 : 8, height: 8, borderRadius: 4, background: activeTab === tab ? "#16a34a" : "#d1d5db", cursor: "pointer", transition: "all 0.2s" }} />
+              ))}
+            </div>
+            <span style={{ fontSize: 12, color: "#9ca3af" }}>Step {["basic", "details", "address"].indexOf(activeTab) + 1} of 3</span>
           </div>
           <div style={{ display: "flex", gap: 10 }}>
-            <button onClick={handleSave} disabled={saving} style={{ ...greenBtn, opacity: saving ? 0.7 : 1, padding: "10px 32px" }}>
-              {saving ? "Saving..." : (isEdit ? "💾 Update Contact" : "💾 Save Contact")}
+            <button onClick={onClose} style={{ background: "#fff", color: "#374151", border: "1px solid #d1d5db", borderRadius: 8, height: 40, padding: "0 22px", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>Cancel</button>
+            <button onClick={handleSave} disabled={saving}
+              style={{ ...greenBtn, borderRadius: 8, height: 40, padding: "0 26px", display: "flex", alignItems: "center", gap: 8, opacity: saving ? 0.7 : 1, cursor: saving ? "default" : "pointer" }}>
+              {!saving && <Icon name="check" size={16} />}
+              {saving ? "Saving..." : (isEdit ? "Update Contact" : "Save Contact")}
             </button>
-            <button onClick={onClose} style={darkBtn}>Cancel</button>
           </div>
         </div>
       </div>
@@ -593,8 +659,16 @@ function useContactsData(contactType) {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [showEntries, setShowEntries] = useState(25);
-  const [search, setSearch] = useState("");
-  const [filterParams, setFilterParams] = useState({});
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch_] = useState("");
+  const [filterParams, setFilterParams_] = useState({});
+
+  useEffect(() => {
+    const t = setTimeout(() => { setSearch_(searchInput); setPage(1); }, 350);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+  const setFilterParams = useCallback((f) => { setFilterParams_(f); setPage(1); }, []);
+  const changeShowEntries = useCallback((n) => { setShowEntries(n); setPage(1); }, []);
 
   const load = useCallback(async () => {
     setLoading(true); setErrorMsg("");
@@ -620,30 +694,30 @@ function useContactsData(contactType) {
 
   return {
     contacts, setContacts, groups, stats, loading, errorMsg,
-    total, page, setPage, showEntries, setShowEntries, search, setSearch,
+    total, page, setPage, showEntries, setShowEntries: changeShowEntries,
+    search: searchInput, setSearch: setSearchInput,
     filterParams, setFilterParams, reload: load,
   };
 }
 
 // ─── Page Header ──────────────────────────────────────────────────────────────
-function PageHeader({ title, subtitle, onAdd }) {
+function PageHeader({ title, subtitle, onAdd, addLabel = "Add" }) {
   return (
-    <>
-      <div style={{ paddingBottom: 16, marginBottom: 4 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap", paddingBottom: 16, marginBottom: 4 }}>
+      <div>
         <h2 style={pageTitle}>{title}</h2>
         <span style={pageSubtitle}>{subtitle}</span>
       </div>
       {onAdd && (
         <button onClick={onAdd} style={{
-          position: "fixed", top: 70, right: 24, zIndex: 400,
           background: GREEN, color: "#fff", border: "none", borderRadius: 50,
           padding: "10px 24px", fontSize: 14, fontWeight: 700, cursor: "pointer",
           boxShadow: "0 4px 16px rgba(34,197,94,0.45)", whiteSpace: "nowrap",
         }}>
-          ＋ Add
+          ＋ {addLabel}
         </button>
       )}
-    </>
+    </div>
   );
 }
 
@@ -1098,7 +1172,7 @@ const handleDeleteSelected = async () => {
   return (
     <div style={pageStyle}>
      <PageHeader title="Suppliers" subtitle="Manage your Suppliers" onAdd={canAdd ? () => { setEditContact(null); setShowModal(true); } : null} />
-      <DashboardCards stats={stats} />
+      <DashboardCards stats={stats} kind="supplier" loading={loading} />
       <AdvancedFilter onFilter={setFilterParams} type="supplier" groups={groups} />
 
       <div style={card}>
@@ -1118,27 +1192,27 @@ const handleDeleteSelected = async () => {
           columns={colList} colVisible={colVisible} setColVisible={setColVisible} />
 
         <TableControls showEntries={showEntries} setShowEntries={setShowEntries} search={search} setSearch={setSearch} />
-<div>
-          <table style={{ ...tbl, tableLayout: "fixed" }}>
+<div style={{ overflowX: "auto", border: "1px solid #eef0f2", borderRadius: 10 }}>
+          <table style={{ ...tbl, minWidth: 1150 }}>
             <thead>
               <tr style={{ background: "#f7fafc" }}>
                 <th style={th}><input type="checkbox" checked={selected.length===contacts.length && contacts.length>0} onChange={toggleAll} /></th>
                 {colList.map((h) => colVisible[h] !== true && <th key={h} style={th}>{h}</th>)}
-                <th style={{ ...th, textAlign: "right" }}>Actions</th>
+                <th style={{ ...th, textAlign: "right", position: "sticky", right: 0, boxShadow: "-6px 0 8px -6px rgba(0,0,0,0.12)" }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading
-                ? <tr><td colSpan={14} style={emptyCell}>Loading...</td></tr>
+                ? <tr><td colSpan={15} style={emptyCell}>Loading...</td></tr>
                 : contacts.length === 0
-                  ? <tr><td colSpan={14} style={emptyCell}>No data available in table</td></tr>
+                  ? <tr><td colSpan={15} style={emptyCell}>{search ? "No contacts match your search" : "No contacts yet — click ＋ Add to create the first one"}</td></tr>
                : contacts.map((c) => (
                     <tr key={c.id} className="tr-hover">
                       <td style={td}><input type="checkbox" checked={selected.includes(c.id)} onChange={()=>toggleSelect(c.id)} /></td>
-                      {colVisible["Contact ID"] !== true && <td style={td}>{c.contactId}</td>}
+                      {colVisible["Contact ID"] !== true && <td style={td}><span style={idChip}>{c.contactId}</span></td>}
                       {colVisible["Business Name"] !== true && <td style={td}>{c.businessName || "—"}</td>}
-                      {colVisible["Name"] !== true && <td style={td}><strong>{c.name}</strong></td>}
-                      {colVisible["Email"] !== true && <td style={td}>{c.email}</td>}
+                      {colVisible["Name"] !== true && <td style={td}><NameCell c={c} /></td>}
+                      {colVisible["Email"] !== true && <td style={{ ...td, color: c.email === "—" ? "#9ca3af" : "#374151" }}>{c.email}</td>}
                       {colVisible["Tax number"] !== true && <td style={td}>{c.taxNumber}</td>}
                       {colVisible["Pay term"] !== true && <td style={td}>{c.payTerm}</td>}
                       {colVisible["Opening Balance"] !== true && <td style={td}>{c.openingBalance}</td>}
@@ -1148,7 +1222,7 @@ const handleDeleteSelected = async () => {
                       {colVisible["Mobile"] !== true && <td style={td}>{c.mobile}</td>}
                       {colVisible["Total Purchase Due"] !== true && <td style={{ ...td, color: "#dc2626", fontWeight: 600 }}>{c.totalPurchaseDue}</td>}
                       {colVisible["Total Purchase Return Due"] !== true && <td style={{ ...td, color: "#d97706" }}>{c.totalPurchaseReturnDue}</td>}
-                  <td style={{ ...td, textAlign: "right" }}>
+                  <td style={{ ...td, textAlign: "right", position: "sticky", right: 0, background: "#fff", boxShadow: "-6px 0 8px -6px rgba(0,0,0,0.12)" }}>
                         <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
                          <button
   title="View"
@@ -1285,14 +1359,7 @@ const handleDeleteSelected = async () => {
 return (
     <div style={pageStyle}>
       <PageHeader title="Customers" subtitle="Manage your Customers" onAdd={canAdd ? () => { setEditContact(null); setShowModal(true); } : null} />
-<DashboardCards
-        stats={{
-          totalSuppliers: stats?.totalSuppliers ?? 0,
-          totalPurchaseDue: stats?.totalPurchaseDue ?? 0,
-          totalCustomers: stats?.totalCustomers ?? 0,
-          totalCustomerGroups: stats?.totalCustomerGroups ?? 0,
-        }}
-      />
+<DashboardCards stats={stats} kind="customer" loading={loading} />
       <AdvancedFilter onFilter={setFilterParams} type="customer" groups={groups} />
 
       <div style={card}>
@@ -1313,27 +1380,27 @@ return (
           columns={colList} colVisible={colVisible} setColVisible={setColVisible} />
 
         <TableControls showEntries={showEntries} setShowEntries={setShowEntries} search={search} setSearch={setSearch} />
-<div>
-          <table style={{ ...tbl, tableLayout: "fixed" }}>
+<div style={{ overflowX: "auto", border: "1px solid #eef0f2", borderRadius: 10 }}>
+          <table style={{ ...tbl, minWidth: 1150 }}>
             <thead>
              <tr style={{ background: "#f7fafc" }}>
                 <th style={th}><input type="checkbox" checked={selected.length===contacts.length && contacts.length>0} onChange={toggleAll} /></th>
                 {colList.map((h) => colVisible[h] !== true && <th key={h} style={th}>{h}</th>)}
-                <th style={{ ...th, textAlign: "right" }}>Actions</th>
+                <th style={{ ...th, textAlign: "right", position: "sticky", right: 0, boxShadow: "-6px 0 8px -6px rgba(0,0,0,0.12)" }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading
-                ? <tr><td colSpan={14} style={emptyCell}>Loading...</td></tr>
+                ? <tr><td colSpan={15} style={emptyCell}>Loading...</td></tr>
                 : contacts.length === 0
-                  ? <tr><td colSpan={14} style={emptyCell}>No data available in table</td></tr>
+                  ? <tr><td colSpan={15} style={emptyCell}>{search ? "No contacts match your search" : "No contacts yet — click ＋ Add to create the first one"}</td></tr>
                : contacts.map((c) => (
                     <tr key={c.id} className="tr-hover">
                       <td style={td}><input type="checkbox" checked={selected.includes(c.id)} onChange={()=>toggleSelect(c.id)} /></td>
-                      {colVisible["Contact ID"] !== true && <td style={td}>{c.contactId}</td>}
+                      {colVisible["Contact ID"] !== true && <td style={td}><span style={idChip}>{c.contactId}</span></td>}
                       {colVisible["Business Name"] !== true && <td style={td}>{c.businessName || "—"}</td>}
-                      {colVisible["Name"] !== true && <td style={td}><strong>{c.name}</strong></td>}
-                      {colVisible["Email"] !== true && <td style={td}>{c.email}</td>}
+                      {colVisible["Name"] !== true && <td style={td}><NameCell c={c} /></td>}
+                      {colVisible["Email"] !== true && <td style={{ ...td, color: c.email === "—" ? "#9ca3af" : "#374151" }}>{c.email}</td>}
                       {colVisible["Tax number"] !== true && <td style={td}>{c.taxNumber}</td>}
                       {colVisible["Credit Limit"] !== true && <td style={{ ...td, color: "#16a34a", fontWeight: 600 }}>{c.creditLimit}</td>}
                       {colVisible["Pay term"] !== true && <td style={td}>{c.payTerm}</td>}
@@ -1347,7 +1414,7 @@ return (
                       </td>}
                       {colVisible["Address"] !== true && <td style={{ ...td, maxWidth: 150, overflow: "hidden", textOverflow: "ellipsis" }}>{c.address}</td>}
                       {colVisible["Mobile"] !== true && <td style={td}>{c.mobile}</td>}
-                      <td style={{ ...td, textAlign: "right" }}>
+                      <td style={{ ...td, textAlign: "right", position: "sticky", right: 0, background: "#fff", boxShadow: "-6px 0 8px -6px rgba(0,0,0,0.12)" }}>
                         <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
                           <button
                             title="View"
@@ -1424,6 +1491,7 @@ export function CustomerGroupsPage() {
   const { hasPermission, isAdmin } = usePermissions();
   const canAdd    = isAdmin || hasPermission("Customer", "Add customer");
   const canDelete = isAdmin || hasPermission("Customer", "Delete customer");
+  const canEdit   = isAdmin || hasPermission("Customer", "Edit customer");
 
   const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1434,31 +1502,18 @@ export function CustomerGroupsPage() {
   const [groupName, setGroupName] = useState("");
   const [sellingPriceGroupId, setSellingPriceGroupId] = useState("");
   const [description, setDescription] = useState("");
+  const [newRuleType, setNewRuleType] = useState("Discount");
+  const [newRulePct, setNewRulePct] = useState("");
   const [search, setSearch] = useState("");
   const [showEntries, setShowEntries] = useState(25);
   const [colVisible, setColVisible] = useState({});
   const [saving, setSaving] = useState(false);
 
-  // NEW — real Selling Price Groups, for the "Linked Selling Price Group" dropdown
+  // Real Selling Price Groups (from the contacts API) for the "Linked Selling Price Group" dropdown
   const [sellingPriceGroups, setSellingPriceGroups] = useState([]);
-const gpBase = import.meta.env.VITE_API_URL
-  ? `${import.meta.env.VITE_API_URL}/api`
-  : "http://localhost:5000/api";
-  const gpAuthHeaders = () => {
-    const token = localStorage.getItem("manod_token");
-    const industryId = localStorage.getItem("manod_active_industry_id");
-    return {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(industryId ? { "X-Industry-Id": industryId } : {}),
-    };
-  };
   const loadSellingPriceGroups = useCallback(async () => {
-    try {
-      const res = await fetch(`${gpBase}/selling-price-groups?limit=100`, { headers: gpAuthHeaders() });
-      const data = await res.json();
-      setSellingPriceGroups(data.groups || []);
-    } catch (e) { console.error("Failed to load selling price groups:", e.message); }
+    try { setSellingPriceGroups((await getPriceGroupOptions()) || []); }
+    catch (e) { console.error("Failed to load selling price groups:", e.message); }
   }, []);
 
   const lbl = { display: "block", fontWeight: 600, marginBottom: 6, fontSize: 13, color: "#374151" };
@@ -1474,22 +1529,37 @@ const gpBase = import.meta.env.VITE_API_URL
   useEffect(() => { load(); loadSellingPriceGroups(); }, [load, loadSellingPriceGroups]);
 
   const filtered = groups.filter((g) => g.name.toLowerCase().includes(search.toLowerCase()));
-  const colList = ["Customer Group Name", "Selling Price Group", "Description"];
+  const colList = ["Customer Group Name", "Selling Price Group", "Customers", "Description"];
+  const priceRule = (g) => g.selling_price_group_name
+    ? `${g.selling_price_group_name}${g.selling_price_group_type ? ` · ${g.selling_price_group_type} ${Number(g.selling_price_group_percentage || 0)}%` : ""}`
+    : "";
 
   const resetForm = () => {
     setGroupName(""); setSellingPriceGroupId(""); setDescription(""); setEditGroup(null);
+    setNewRuleType("Discount"); setNewRulePct("");
   };
 
   const openAdd = () => { resetForm(); setShowModal(true); };
 
 const handleSave = async () => {
     if (!groupName.trim()) return alert("Customer Group Name is required.");
+    if (!editGroup && groups.some((g) => g.name.trim().toLowerCase() === groupName.trim().toLowerCase())) {
+      return alert(`⚠ A Customer Group named "${groupName.trim()}" already exists. Please choose a different name.`);
+    }
+    const creatingNew = sellingPriceGroupId === "__new__";
+    if (creatingNew) {
+      const n = Number(newRulePct);
+      if (newRulePct === "" || Number.isNaN(n) || n < 0 || n > 100) {
+        return alert("Please enter a percentage between 0 and 100.");
+      }
+    }
     setSaving(true);
     try {
       const payload = {
         name: groupName,
-        sellingPriceGroupId: sellingPriceGroupId || null,
+        sellingPriceGroupId: creatingNew ? null : (sellingPriceGroupId || null),
         description,
+        ...(creatingNew ? { newPriceRule: { type: newRuleType, percentage: Number(newRulePct) } } : {}),
       };
       if (editGroup) await apiUpdateGroup(editGroup.id, payload);
       else await apiCreateGroup(payload);
@@ -1502,18 +1572,35 @@ const handleSave = async () => {
     finally { setSaving(false); }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm("Delete?")) return;
-    try { await apiDeleteGroup(id); load(); }
+  const handleDelete = async (g) => {
+    if (g.customer_count > 0) {
+      return alert(`"${g.name}" is used by ${g.customer_count} customer(s). Move them to another group first — deleting it would change their prices.`);
+    }
+    if (!window.confirm(`Delete customer group "${g.name}"?`)) return;
+    try { await apiDeleteGroup(g.id); load(); }
     catch (err) { alert(err.message || "Failed to delete."); }
   };
 
-  const csvKeys = ["name", "selling_price_group_name", "description"];
-  const buildTableHTML = () => `<table border="1" cellpadding="8"><tr><th>Group Name</th><th>Selling Price Group</th><th>Description</th></tr>${filtered.map((g) => `<tr><td>${g.name}</td><td>${g.selling_price_group_name || "—"}</td><td>${g.description || ""}</td></tr>`).join("")}</table>`;
+  const csvKeys = ["name", "selling_price_group_name", "customer_count", "description"];
+  const buildTableHTML = () => `<table border="1" cellpadding="8"><tr><th>Group Name</th><th>Selling Price Group</th><th>Customers</th><th>Description</th></tr>${filtered.map((g) => `<tr><td>${g.name}</td><td>${g.selling_price_group_name || "—"}</td><td>${g.customer_count || 0}</td><td>${g.description || ""}</td></tr>`).join("")}</table>`;
 
   return (
     <div style={pageStyle}>
       <PageHeader title="Customer Groups" subtitle="Manage customer groups & their linked Selling Price Group" onAdd={canAdd ? openAdd : null} />
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 14, marginBottom: 18 }}>
+        {[
+          { l: "CUSTOMER GROUPS", v: groups.length, c: "#7c3aed", h: "Groups in this industry" },
+          { l: "LINKED TO A PRICE GROUP", v: groups.filter((g) => g.selling_price_group_id).length, c: "#16a34a", h: "Get automatic group pricing" },
+          { l: "NOT LINKED", v: groups.filter((g) => !g.selling_price_group_id).length, c: "#d97706", h: "Use the default price" },
+        ].map((k) => (
+          <div key={k.l} style={{ background: "#fff", borderRadius: 12, padding: "16px 20px", boxShadow: "0 1px 4px rgba(0,0,0,0.08)", borderLeft: `4px solid ${k.c}` }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#9ca3af", letterSpacing: "0.05em" }}>{k.l}</div>
+            <div style={{ fontSize: 26, fontWeight: 700, color: "#111827", marginTop: 4 }}>{loading ? "…" : k.v}</div>
+            <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>{k.h}</div>
+          </div>
+        ))}
+      </div>
 
       <div style={card}>
         <h3 style={{ margin: "0 0 14px", fontSize: 16, fontWeight: 600, color: "#1a202c" }}>All Customer Groups</h3>
@@ -1528,7 +1615,8 @@ const handleSave = async () => {
 
         <TableControls showEntries={showEntries} setShowEntries={setShowEntries} search={search} setSearch={setSearch} />
 
-        <table style={tbl}>
+        <div style={{ overflowX: "auto", border: "1px solid #eef0f2", borderRadius: 10 }}>
+        <table style={{ ...tbl, minWidth: 720 }}>
           <thead>
             <tr style={{ background: "#f7fafc" }}>
               {colList.map((h) => colVisible[h] !== true && <th key={h} style={th}>{h}</th>)}
@@ -1536,17 +1624,24 @@ const handleSave = async () => {
             </tr>
           </thead>
           <tbody>
-            {loading ? <tr><td colSpan={4} style={emptyCell}>Loading...</td></tr>
+            {loading ? <tr><td colSpan={5} style={emptyCell}>Loading...</td></tr>
               : filtered.slice(0, showEntries).length === 0
-                ? <tr><td colSpan={4} style={emptyCell}>No data available in table</td></tr>
+                ? <tr><td colSpan={5} style={emptyCell}>No data available in table</td></tr>
                 : filtered.slice(0, showEntries).map((g) => (
                   <tr key={g.id} className="tr-hover">
                     {colVisible["Customer Group Name"] !== true && <td style={td}><strong>{g.name}</strong></td>}
                     {colVisible["Selling Price Group"] !== true && (
                       <td style={td}>
                         {g.selling_price_group_name
-                          ? <span style={{ background: "#f0fdf4", color: "#16a34a", borderRadius: 20, padding: "2px 10px", fontSize: 12, fontWeight: 600 }}>{g.selling_price_group_name}</span>
-                          : <span style={{ color: "#9ca3af" }}>— Not linked —</span>}
+                          ? <span style={{ background: "#f0fdf4", color: "#16a34a", borderRadius: 20, padding: "2px 10px", fontSize: 12, fontWeight: 600 }}>{priceRule(g)}</span>
+                          : <span style={{ color: "#9ca3af" }}>— Not linked (default price) —</span>}
+                      </td>
+                    )}
+                    {colVisible["Customers"] !== true && (
+                      <td style={td}>
+                        <span style={{ background: g.customer_count ? "#eff6ff" : "#f3f4f6", color: g.customer_count ? "#2563eb" : "#9ca3af", borderRadius: 20, padding: "2px 10px", fontSize: 12, fontWeight: 600 }}>
+                          {g.customer_count || 0} customer{g.customer_count === 1 ? "" : "s"}
+                        </span>
                       </td>
                     )}
                     {colVisible["Description"] !== true && <td style={{ ...td, color: "#6b7280", maxWidth: 280 }}>{g.description || "—"}</td>}
@@ -1559,7 +1654,7 @@ const handleSave = async () => {
                             <circle cx="12" cy="12" r="3" />
                           </svg>
                         </button>
-                        {canAdd && (
+                        {canEdit && (
                           <button title="Edit" onClick={() => {
                             setEditGroup(g);
                             setGroupName(g.name);
@@ -1574,7 +1669,7 @@ const handleSave = async () => {
                           </button>
                         )}
                         {canDelete && (
-                          <button title="Delete" onClick={() => handleDelete(g.id)}
+                          <button title="Delete" onClick={() => handleDelete(g)}
                             style={{ background: "none", border: "none", cursor: "pointer", color: "#dc2626", padding: 4, display: "inline-flex" }}>
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                               <path d="M3 6h18" />
@@ -1591,6 +1686,7 @@ const handleSave = async () => {
                 ))}
           </tbody>
         </table>
+        </div>
 
         <div style={tableFooter}>
           <span>Showing {filtered.length === 0 ? "0 to 0 of 0" : `1 to ${Math.min(showEntries, filtered.length)} of ${filtered.length}`} entries</span>
@@ -1611,12 +1707,29 @@ const handleSave = async () => {
                 <label style={lbl}>Linked Selling Price Group:</label>
                 <select value={sellingPriceGroupId} onChange={(e) => setSellingPriceGroupId(e.target.value)} style={inp}>
                   <option value="">— No Selling Price Group linked (use default price) —</option>
+                  <option value="__new__">➕ Create new — enter % here</option>
                   {sellingPriceGroups.map((spg) => (
                     <option key={spg.id} value={spg.id}>
                       {spg.name} ({spg.type} {spg.percentage}%){spg.is_default ? " ★ Default" : ""}
                     </option>
                   ))}
                 </select>
+                {sellingPriceGroupId === "__new__" && (
+                  <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+                    <div style={{ flex: 1 }}>
+                      <label style={lbl}>Type:</label>
+                      <select value={newRuleType} onChange={(e) => setNewRuleType(e.target.value)} style={inp}>
+                        <option value="Discount">Discount (reduce price)</option>
+                        <option value="Markup">Markup (increase price)</option>
+                      </select>
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label style={lbl}>Percentage (%): <span style={{ color: "#e53e3e" }}>*</span></label>
+                      <input type="number" min="0" max="100" step="0.01" value={newRulePct}
+                        onChange={(e) => setNewRulePct(e.target.value)} placeholder="e.g. 10" style={inp} />
+                    </div>
+                  </div>
+                )}
                 <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 4 }}>
                   Customers in this group automatically get product prices from this Selling Price Group during Sales, Quotations, Invoices and POS.
                 </div>
@@ -1641,11 +1754,12 @@ const handleSave = async () => {
             <button onClick={() => setViewGroup(null)} style={{ position: "absolute", right: 18, top: 14, background: "none", border: "none", fontSize: 24, cursor: "pointer", color: "#6b7280" }}>×</button>
             <h3 style={{ marginTop: 0, marginBottom: 20, fontSize: 18, fontWeight: 700 }}>{viewGroup.name}</h3>
             <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: 13 }}>
-              <div><span style={{ color: "#9ca3af", fontWeight: 600 }}>Selling Price Group: </span>{viewGroup.selling_price_group_name || "— Not linked —"}</div>
+              <div><span style={{ color: "#9ca3af", fontWeight: 600 }}>Selling Price Group: </span>{priceRule(viewGroup) || "— Not linked (default price) —"}</div>
+              <div><span style={{ color: "#9ca3af", fontWeight: 600 }}>Customers in this group: </span>{viewGroup.customer_count || 0}</div>
               <div><span style={{ color: "#9ca3af", fontWeight: 600 }}>Description: </span>{viewGroup.description || "—"}</div>
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 24, paddingTop: 16, borderTop: "1px solid #e5e7eb" }}>
-              {canAdd && <button style={greenBtn} onClick={() => {
+              {canEdit && <button style={greenBtn} onClick={() => {
                 const g = viewGroup;
                 setViewGroup(null);
                 setEditGroup(g);
@@ -1669,13 +1783,13 @@ const handleSave = async () => {
 const instructions = [
   { col: 1,  name: "Contact type",              required: true,  instruction: "1 = Customer\n2 = Supplier\n3 = Both" },
   { col: 2,  name: "Prefix",                    required: false, instruction: "" },
-  { col: 3,  name: "First Name",                required: true,  instruction: "" },
+  { col: 3,  name: "First Name",                required: true,  instruction: "Required (or fill Business name)" },
   { col: 4,  name: "Middle name",               required: false, instruction: "" },
   { col: 5,  name: "Last Name",                 required: false, instruction: "" },
   { col: 6,  name: "Business name",             required: false, instruction: "" },
   { col: 7,  name: "Tax number",                required: false, instruction: "" },
   { col: 8,  name: "Email",                     required: false, instruction: "" },
-  { col: 9,  name: "Mobile",                    required: true,  instruction: "" },
+  { col: 9,  name: "Mobile",                    required: true,  instruction: "A mobile that already exists for the same type is skipped (no duplicates)" },
   { col: 10, name: "Alternate contact number",  required: false, instruction: "" },
   { col: 11, name: "City",                      required: false, instruction: "" },
   { col: 12, name: "State",                     required: false, instruction: "" },
@@ -1684,26 +1798,30 @@ const instructions = [
   { col: 15, name: "Address line 2",            required: false, instruction: "" },
   { col: 16, name: "Zip code",                  required: false, instruction: "" },
   { col: 17, name: "Contact ID",                required: false, instruction: "Leave empty to auto-generate" },
-  { col: 18, name: "Pay term number",           required: false, instruction: "" },
+  { col: 18, name: "Pay term number",           required: false, instruction: "Whole number, e.g. 30" },
   { col: 19, name: "Pay term type",             required: false, instruction: "days / months" },
-  { col: 20, name: "Opening balance",           required: false, instruction: "" },
-  { col: 21, name: "Customer group name",       required: false, instruction: "Must exist in system" },
+  { col: 20, name: "Opening balance",           required: false, instruction: "Number only" },
+  { col: 21, name: "Customer group name",       required: false, instruction: "Customers only. Must already exist in this industry (not case-sensitive)" },
 ];
 
 export function ImportContactsPage() {
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+  const fileRef = useRef();
 
   const handleSubmit = async () => {
-    if (!file) return alert("Please choose a file to import.");
-    setUploading(true); setResult(null);
+    if (!file) return setError("Please choose a CSV file to import.");
+    setUploading(true); setResult(null); setError("");
     try {
       const rows = await parseCSVFile(file);
+      if (rows.length === 0) throw new Error("The file has no data rows (only a header or empty).");
       const res = await apiImportContacts(rows);
       setResult(res); setFile(null);
+      if (fileRef.current) fileRef.current.value = "";
     } catch (err) {
-      alert(err.message || "Import failed.");
+      setError(err.message || "Import failed.");
     } finally {
       setUploading(false);
     }
@@ -1711,9 +1829,16 @@ export function ImportContactsPage() {
 
   const handleDownloadTemplate = () => {
     const headers = instructions.map((r) => r.name).join(",");
-    downloadBlob(headers + "\n", "contacts_template.csv", "text/csv");
+    const sample = ["1", "Mr", "Ravi", "", "Kumar", "Kumar Traders", "33AAAAA0000A1Z5", "ravi@example.com", "9876543210", "", "Salem", "Tamil Nadu", "India", "12 Main Road", "", "636001", "", "30", "days", "0", "Wholesale"].join(",");
+    downloadBlob("\uFEFF" + headers + "\n" + sample + "\n", "contacts_template.csv", "text/csv");
   };
 
+  const downloadReport = () => {
+    const lines = ["Row,Status,Detail",
+      ...(result.errors || []).map((e) => `${e.row},Failed,"${String(e.error).replace(/"/g, '""')}"`),
+      ...(result.skippedRows || []).map((e) => `${e.row},Skipped,"${String(e.reason).replace(/"/g, '""')}"`)];
+    downloadBlob(lines.join("\n"), "import_report.csv", "text/csv");
+  };
   return (
     <div style={pageStyle}>
       <PageHeader title="Import Contacts" subtitle="Bulk import contacts from CSV" />
@@ -1723,22 +1848,40 @@ export function ImportContactsPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
           <div>
             <label style={{ fontSize: 13, fontWeight: 600, marginRight: 10, color: "#374151" }}>File To Import:</label>
-            <input type="file" accept=".csv" onChange={(e) => setFile(e.target.files[0])} style={{ fontSize: 13 }} />
+            <input ref={fileRef} type="file" accept=".csv" onChange={(e) => { setFile(e.target.files[0] || null); setError(""); setResult(null); }} style={{ fontSize: 13 }} />
           </div>
           <button onClick={handleSubmit} disabled={uploading} style={{ ...greenBtn, opacity: uploading ? 0.7 : 1 }}>
             {uploading ? "Importing..." : "Submit"}
           </button>
         </div>
 
+        {error && (
+          <div style={{ marginTop: 16, background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", borderRadius: 8, padding: 12, fontSize: 13 }}>⚠ {error}</div>
+        )}
+
         {result && (
-          <div style={{ marginTop: 16, background: result.failed > 0 ? "#fffbeb" : "#f0fdf4", border: `1px solid ${result.failed > 0 ? "#fde68a" : "#bbf7d0"}`, borderRadius: 8, padding: 14, fontSize: 13 }}>
-            ✅ Imported: <strong>{result.created}</strong>&nbsp;
-            {result.failed > 0 && <>⚠ Failed: <strong>{result.failed}</strong></>}
-            {result.errors?.length > 0 && (
-              <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
-                {result.errors.slice(0, 10).map((e, i) => <li key={i}>Row {e.row}: {e.error}</li>)}
-              </ul>
+          <div style={{ marginTop: 16, background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 16, fontSize: 13 }}>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+              <span style={{ background: "#dcfce7", color: "#15803d", borderRadius: 20, padding: "4px 14px", fontWeight: 700 }}>✅ Imported {result.created}</span>
+              {result.skipped > 0 && <span style={{ background: "#fef3c7", color: "#b45309", borderRadius: 20, padding: "4px 14px", fontWeight: 700 }}>⏭ Skipped {result.skipped} duplicate{result.skipped === 1 ? "" : "s"}</span>}
+              {result.failed > 0 && <span style={{ background: "#fee2e2", color: "#b91c1c", borderRadius: 20, padding: "4px 14px", fontWeight: 700 }}>⚠ Failed {result.failed}</span>}
+              <span style={{ color: "#6b7280", alignSelf: "center" }}>of {result.total} rows</span>
+            </div>
+            {(result.errors?.length > 0 || result.skippedRows?.length > 0) && (
+              <>
+                <div style={{ maxHeight: 220, overflowY: "auto", border: "1px solid #e5e7eb", borderRadius: 8, background: "#fff" }}>
+                  <table style={{ ...tbl, fontSize: 12 }}>
+                    <thead><tr><th style={th}>Row</th><th style={th}>Status</th><th style={th}>Detail</th></tr></thead>
+                    <tbody>
+                      {(result.errors || []).map((e, i) => <tr key={"e" + i}><td style={td}>{e.row}</td><td style={{ ...td, color: "#b91c1c", fontWeight: 600 }}>Failed</td><td style={td}>{e.error}</td></tr>)}
+                      {(result.skippedRows || []).map((e, i) => <tr key={"s" + i}><td style={td}>{e.row}</td><td style={{ ...td, color: "#b45309", fontWeight: 600 }}>Skipped</td><td style={td}>{e.reason}</td></tr>)}
+                    </tbody>
+                  </table>
+                </div>
+                <button onClick={downloadReport} style={{ ...xBtn, marginTop: 10 }}>⬇ Download report (CSV)</button>
+              </>
             )}
+            <div style={{ marginTop: 10, color: "#6b7280" }}>Row numbers match your Excel/CSV file (row 1 = header). Fix the failed rows and import only those again.</div>
           </div>
         )}
 

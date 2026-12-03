@@ -304,3 +304,29 @@ export const printAgents = (agents) => {
   printWindow.document.close();
   printWindow.print();
 };
+
+/**
+ * ── AGENT STATEMENT ──
+ * Invoices, commission earned, payments and balance payable for one agent
+ */
+export const getAgentStatement = async (id) => {
+  return apiFetch(`${ENDPOINT}/${id}/statement`);
+};
+
+/**
+ * ── RECORD COMMISSION PAYMENT ──
+ * @param {Object} payload - { amount, paid_date, method, note }
+ */
+export const addAgentPayment = async (id, payload) => {
+  return apiFetch(`${ENDPOINT}/${id}/payments`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+};
+
+/**
+ * ── DELETE COMMISSION PAYMENT ──
+ */
+export const deleteAgentPayment = async (id, paymentId) => {
+  return apiFetch(`${ENDPOINT}/${id}/payments/${paymentId}`, { method: 'DELETE' });
+};

@@ -2,7 +2,7 @@
  * src/pages/Purchases.jsx
  * UI matches Stock Adjustments page style
  */
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef, Fragment } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import * as settingsAPI from "../api/settingsAPI";
 
@@ -56,202 +56,433 @@ const PSTS=["Ordered","Received","Pending","Cancelled"];
 const IconEye=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>;
 const IconEdit=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>;
 const IconDel=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>;
+const IconMail=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22 6 12 13 2 6"/></svg>;
 
 // ══════════════════════════════════════════════════════════════════════════
 // PURCHASE FORM
 // ══════════════════════════════════════════════════════════════════════════
-function PurchaseForm({onSubmit,onCancel,editData=null}){
-  const {showToast,ToastEl}=useToast();
-  const isEdit=!!editData;
-  const [saving,setSaving]=useState(false);
-  const [suppliers,setSuppliers]=useState([]);
-  const [supSearch,setSupSearch]=useState("");
-  const [showSupDrop,setShowSupDrop]=useState(false);
-  const [selSup,setSelSup]=useState(null);
-  const [prodSearch,setProdSearch]=useState("");
-  const [prodSugg,setProdSugg]=useState([]);
-  const [showProdDrop,setShowProdDrop]=useState(false);
-  const [searchingProd,setSearchingProd]=useState(false);
-  const [items,setItems]=useState([]);
-  const [locations,setLocations]=useState([]);
-  const [taxRates,setTaxRates]=useState([]);
-  const [form,setForm]=useState({refNo:"",invoiceNo:"",location:"",purchStatus:"Ordered",payTerm:"",taxLabel:"None",discType:"None",discAmt:"0",shipping:"0",payMethod:"Cash",payAmt:"0",payNote:"",notes:""});
-  const [docFile,setDocFile]=useState(null);
-  const set=(k,v)=>setForm(f=>({...f,[k]:v}));
-
-  useEffect(()=>{
-    fetch(`${BASE_URL}/contacts?contactType=Suppliers&limit=500`,{headers:authHeaders()})
-      .then(r=>r.json()).then(d=>setSuppliers((d.contacts||[]).map(c=>({id:c.id,name:(c.name||c.business_name||c.first_name||"").trim()||`#${c.id}`,mobile:c.mobile||""})).filter(s=>s.name))).catch(()=>{});
-  },[]);
-
-  // Load Business Locations + Tax Rates from Settings — replaces hardcoded LOCS/TXRT
-  useEffect(()=>{
-    settingsAPI.getLocations().then(res=>{
-      if(res.success&&Array.isArray(res.data))setLocations(res.data);
-    }).catch(()=>{});
-    settingsAPI.getTaxRates().then(res=>{
-      if(res.success&&Array.isArray(res.data))setTaxRates(res.data);
-    }).catch(()=>{});
-  },[]);
-
-  const locationNames=locations.map(l=>l.location_name).filter(Boolean);
-  const taxMap=taxRates.reduce((m,t)=>{m[t.tax_name]=Number(t.rate)/100;return m;},{"None":0});
-
-  // Default the location once Settings data arrives (new purchase only — edit keeps saved value)
-  useEffect(()=>{
-    if(!isEdit&&!form.location&&locationNames.length>0){
-      set("location",locationNames[0]);
-    }
-  },[locations]);
-
-  useEffect(()=>{
-    if(!editData)return;
-    setForm({refNo:editData.reference_no||"",invoiceNo:editData.invoice_no||"",location:editData.location||"",purchStatus:editData.purchase_status||"Ordered",payTerm:editData.pay_term||"",taxLabel:editData.tax_label||"None",discType:"Fixed",discAmt:String(editData.discount_amount||0),shipping:String(editData.shipping_charges||0),payMethod:editData.payment_method||"Cash",payAmt:String(editData.amount_paid||0),payNote:editData.notes||editData.payment_note||"",notes:editData.notes||""});
-    if(editData.supplier_name){setSupSearch(editData.supplier_name);setSelSup({id:editData.supplier_id,name:editData.supplier_name});}
-    if(Array.isArray(editData.items)){setItems(editData.items.map(i=>({id:i.product_id||null,name:i.product_name||i.name||"",sku:i.product_sku||i.sku||"",qty:parseFloat(i.quantity)||1,unitCost:parseFloat(i.unit_cost)||0,discPct:parseFloat(i.discount_pct)||0,marginPct:parseFloat(i.margin_pct)||0,lineTotal:parseFloat(i.line_total)||0,sellingPrice:parseFloat(i.selling_price)||0})));}
-  },[editData]);
-
-  const loadProds=async()=>{
-    if(prodSugg.length===0){setSearchingProd(true);try{const d=await apiFetch("GET","/purchases/products/search?q=");setProdSugg(d.products||[]);}catch{setProdSugg([]);}finally{setSearchingProd(false);}}
-    setShowProdDrop(true);
+// ── Helpers for the purchase form ─────────────────────────────────────────
+const num = (v) => { const x = parseFloat(v); return Number.isFinite(x) ? x : 0; };
+const round2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+const calcLine = (it) => {
+  const qty = num(it.qty), cost = num(it.unitCost);
+  const disc = Math.min(100, Math.max(0, num(it.discPct)));
+  const net = cost * (1 - disc / 100);
+  return {
+    net: round2(net),
+    lineTotal: round2(qty * net),
+    sellingPrice: round2(net * (1 + num(it.marginPct) / 100)),
   };
-  const searchProd=async(val)=>{
-    setProdSearch(val);setSearchingProd(true);
-    try{const d=await apiFetch("GET",`/purchases/products/search?q=${encodeURIComponent(val)}`);setProdSugg(d.products||[]);setShowProdDrop(true);}
-    catch{setProdSugg([]);}finally{setSearchingProd(false);}
-  };
-const selProd=(p)=>{
-  const cost=parseFloat(p.default_price ?? p.unit_purchase_price ?? p.purchase_price ?? 0)||0;
-  setItems(prev=>[...prev,{id:p.id||null,name:p.name,sku:p.sku||"",qty:1,unitCost:cost,discPct:0,marginPct:0,lineTotal:cost,sellingPrice:cost,isCapital:false,assetCategory:"",usefulLife:"5"}]);
-  // Auto-select the product's Default Supplier if the purchase doesn't
-  // already have one chosen — the user can still change it afterwards,
-  // since the same product can be bought from different suppliers.
-  if(!selSup && p.default_supplier_id){
-    const match=suppliers.find(s=>s.id===p.default_supplier_id);
-    setSelSup(match||{id:p.default_supplier_id,name:p.default_supplier_name||""});
-    setSupSearch(match?.name||p.default_supplier_name||"");
-  }
-  setProdSearch("");setShowProdDrop(false);
 };
-const addManual=()=>{if(!prodSearch.trim())return;setItems(prev=>[...prev,{id:null,name:prodSearch,sku:"",qty:1,unitCost:0,discPct:0,marginPct:0,lineTotal:0,sellingPrice:0,isCapital:false,assetCategory:"",usefulLife:"5"}]);setProdSearch("");setShowProdDrop(false);};
-  const updItem=(i,field,val)=>{setItems(prev=>{const arr=[...prev];const it={...arr[i],[field]:parseFloat(val)||0};const qty=field==="qty"?parseFloat(val)||0:it.qty;const cost=field==="unitCost"?parseFloat(val)||0:it.unitCost;const disc=field==="discPct"?parseFloat(val)||0:it.discPct;const margin=field==="marginPct"?parseFloat(val)||0:it.marginPct;const cxd=cost*(1-disc/100);it.lineTotal=+(qty*cxd).toFixed(2);it.sellingPrice=+(cxd*(1+margin/100)).toFixed(2);arr[i]=it;return arr;});};
-  const toggleCapital=(i)=>{setItems(prev=>{const arr=[...prev];arr[i]={...arr[i],isCapital:!arr[i].isCapital};return arr;});};
-  const updItemText=(i,field,val)=>{setItems(prev=>{const arr=[...prev];arr[i]={...arr[i],[field]:val};return arr;});};
-  const sub=items.reduce((s,i)=>s+i.lineTotal,0);
-  const discVal=+(form.discType==="Percentage"?sub*(parseFloat(form.discAmt)||0)/100:parseFloat(form.discAmt)||0).toFixed(2);
-  const tax=+((sub-discVal)*(taxMap[form.taxLabel]||0)).toFixed(2);
-  const ship=parseFloat(form.shipping)||0;
-  const grand=+((sub-discVal+tax+ship).toFixed(2));
 
-  const submit=async()=>{
-    if(!selSup){showToast("Please select a supplier","error");return;}
-    if(!form.location){showToast("Please select a business location","error");return;}
-    if(items.length===0){showToast("Please add at least one product","error");return;}
+const fieldWrap = { display: "flex", flexDirection: "column", gap: 5 };
+const cardHead = { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, paddingBottom: 12, borderBottom: "1px solid #f3f4f6" };
+const cardTitle = { fontSize: 15, fontWeight: 700, color: "#111827", margin: 0 };
+const cardSub = { fontSize: 12, color: "#9ca3af", marginTop: 2 };
+const th = { padding: "10px 10px", textAlign: "left", fontWeight: 700, color: "#374151", fontSize: 11, letterSpacing: 0.4, textTransform: "uppercase", whiteSpace: "nowrap", background: "#f9fafb", borderBottom: "1px solid #e5e7eb" };
+const cellInp = {
+  border: "1px solid #d1d5db",
+  borderRadius: 8,
+  padding: "7px 9px",
+  fontSize: 13,
+  width: "100%",
+  boxSizing: "border-box",
+  color: "#374151",
+  outline: "none",
+  background: "#fff",
+  textAlign: "right",
+};
+const errBorder = { border: "1px solid #ef4444" };
+
+function PurchaseForm({ onSubmit, onCancel, editData = null }) {
+  const { showToast, ToastEl } = useToast();
+  const isEdit = !!editData;
+  const today = new Date().toISOString().slice(0, 10);
+  const keySeq = useRef(0);
+  const newKey = () => ++keySeq.current;
+
+  const [saving, setSaving] = useState(false);
+  const [tried, setTried] = useState(false);          // show validation hints after first submit click
+  const [suppliers, setSuppliers] = useState([]);
+  const [supSearch, setSupSearch] = useState("");
+  const [showSupDrop, setShowSupDrop] = useState(false);
+  const [selSup, setSelSup] = useState(null);
+  const [prodSearch, setProdSearch] = useState("");
+  const [prodSugg, setProdSugg] = useState([]);
+  const [showProdDrop, setShowProdDrop] = useState(false);
+  const [searchingProd, setSearchingProd] = useState(false);
+  const [items, setItems] = useState([]);
+  const [locations, setLocations] = useState([]);
+  const [taxRates, setTaxRates] = useState([]);
+  const [form, setForm] = useState({
+    refNo: "", invoiceNo: "", purchDate: today, location: "", purchStatus: "Ordered", payTerm: "",
+    taxLabel: "None", discType: "None", discAmt: "0", shipping: "0",
+    payMethod: "Cash", payAmt: "0", payNote: "", notes: "",
+  });
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  // ── Load suppliers, locations, tax rates ────────────────────────────────
+  useEffect(() => {
+    fetch(`${BASE_URL}/contacts?contactType=Suppliers&limit=500`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((d) => setSuppliers((d.contacts || []).map((c) => ({
+        id: c.id,
+        name: (c.name || c.business_name || c.first_name || "").trim() || `#${c.id}`,
+        mobile: c.mobile || "",
+      })).filter((s) => s.name)))
+      .catch(() => {});
+    settingsAPI.getLocations().then((res) => { if (res.success && Array.isArray(res.data)) setLocations(res.data); }).catch(() => {});
+    settingsAPI.getTaxRates().then((res) => { if (res.success && Array.isArray(res.data)) setTaxRates(res.data); }).catch(() => {});
+  }, []);
+
+  const locationNames = locations.map((l) => l.location_name).filter(Boolean);
+  // Key = tax name; if the same name is used by more than one rate, key = "Name (rate%)" so none get lost
+  const taxKey = (t) => (taxRates.filter((x) => x.tax_name === t.tax_name).length > 1 ? `${t.tax_name} (${Number(t.rate) || 0}%)` : t.tax_name);
+  const taxMap = taxRates.reduce((m, t) => { m[taxKey(t)] = Number(t.rate) || 0; return m; }, { None: 0 }); // key → percent
+  const taxText = (k) => (k === "None" || k.endsWith("%)") ? k : `${k} (${taxMap[k]}%)`);
+
+  // Default location for a new purchase
+  useEffect(() => {
+    if (!isEdit && !form.location && locationNames.length > 0) set("location", locationNames[0]);
+  }, [locations]); // eslint-disable-line
+
+  // ── Edit mode: pre-fill ─────────────────────────────────────────────────
+  useEffect(() => {
+    if (!editData) return;
+    setForm({
+      refNo: editData.reference_no || "", invoiceNo: editData.invoice_no || "",
+      purchDate: editData.purchase_date ? String(editData.purchase_date).slice(0, 10) : today,
+      location: editData.location || "", purchStatus: editData.purchase_status || "Ordered",
+      payTerm: editData.pay_term || "", taxLabel: editData.tax_label || "None",
+      discType: "Fixed", discAmt: String(editData.discount_amount || 0),
+      shipping: String(editData.shipping_charges || 0),
+      payMethod: editData.payment_method || "Cash", payAmt: String(editData.amount_paid || 0),
+      payNote: editData.payment_note || "", notes: editData.notes || "",
+    });
+    if (editData.supplier_name) {
+      setSupSearch(editData.supplier_name);
+      setSelSup({ id: editData.supplier_id, name: editData.supplier_name });
+    }
+    if (Array.isArray(editData.items)) {
+      setItems(editData.items.map((i) => ({
+        key: newKey(), id: i.product_id || null, name: i.product_name || i.name || "", sku: i.product_sku || i.sku || "",
+        qty: String(parseFloat(i.quantity) || 1), unitCost: String(parseFloat(i.unit_cost) || 0),
+        discPct: String(parseFloat(i.discount_pct) || 0), marginPct: String(parseFloat(i.margin_pct) || 0),
+        isCapital: false, assetCategory: "", usefulLife: "5",
+      })));
+    }
+  }, [editData]); // eslint-disable-line
+
+  // ── Product search / add ────────────────────────────────────────────────
+  const fetchProds = async (q) => {
+    setSearchingProd(true);
+    try { const d = await apiFetch("GET", `/purchases/products/search?q=${encodeURIComponent(q)}`); setProdSugg(d.products || []); }
+    catch { setProdSugg([]); }
+    finally { setSearchingProd(false); }
+  };
+  const onProdFocus = () => { if (prodSugg.length === 0) fetchProds(""); setShowProdDrop(true); };
+  const onProdChange = (v) => { setProdSearch(v); setShowProdDrop(true); fetchProds(v); };
+
+  const addProduct = (p) => {
+    const cost = num(p.default_price ?? p.unit_purchase_price ?? p.purchase_price);
+    setItems((prev) => {
+      // Same product already in the list → just bump the quantity
+      const idx = p.id ? prev.findIndex((x) => x.id === p.id) : -1;
+      if (idx >= 0) {
+        const arr = [...prev];
+        arr[idx] = { ...arr[idx], qty: String(num(arr[idx].qty) + 1) };
+        return arr;
+      }
+      return [...prev, { key: newKey(), id: p.id || null, name: p.name, sku: p.sku || "", qty: "1", unitCost: String(cost), discPct: "0", marginPct: "0", isCapital: false, assetCategory: "", usefulLife: "5" }];
+    });
+    // Auto-pick the product's default supplier if none chosen yet
+    if (!selSup && p.default_supplier_id) {
+      const match = suppliers.find((s) => s.id === p.default_supplier_id);
+      setSelSup(match || { id: p.default_supplier_id, name: p.default_supplier_name || "" });
+      setSupSearch(match?.name || p.default_supplier_name || "");
+    }
+    setProdSearch(""); setShowProdDrop(false);
+  };
+  const addManual = () => {
+    const name = prodSearch.trim();
+    if (!name) return;
+    setItems((prev) => [...prev, { key: newKey(), id: null, name, sku: "", qty: "1", unitCost: "0", discPct: "0", marginPct: "0", isCapital: false, assetCategory: "", usefulLife: "5" }]);
+    setProdSearch(""); setShowProdDrop(false);
+  };
+  const updItem = (key, field, val) => setItems((prev) => prev.map((it) => (it.key === key ? { ...it, [field]: val } : it)));
+  const delItem = (key) => setItems((prev) => prev.filter((it) => it.key !== key));
+
+  // ── Totals ──────────────────────────────────────────────────────────────
+  const lines = items.map((it) => calcLine(it));
+  const sub = round2(lines.reduce((s, l) => s + l.lineTotal, 0));
+  const discInput = num(form.discAmt);
+  const discVal = round2(form.discType === "Percentage" ? sub * Math.min(100, discInput) / 100 : form.discType === "Fixed" ? Math.min(discInput, sub) : 0);
+  const taxPct = taxMap[form.taxLabel] || 0;
+  const tax = round2((sub - discVal) * taxPct / 100);
+  const ship = num(form.shipping);
+  const grand = round2(sub - discVal + tax + ship);
+  const paid = num(form.payAmt);
+  const retTotal    = num(editData?.return_total);      // returns against this PO
+  const retRefunded = num(editData?.return_refunded);   // cash refunded by supplier
+  const balance    = round2(grand - retTotal - (paid - retRefunded));
+  const due        = Math.max(0, balance);
+  const supplierOwes = Math.max(0, -balance);
+  const payStatus = paid >= grand && grand > 0 ? "Paid" : paid > 0 ? "Partial" : "Due";
+  const payColor = payStatus === "Paid" ? "#15803d" : payStatus === "Partial" ? "#c2410c" : "#b91c1c";
+
+  // ── Submit ──────────────────────────────────────────────────────────────
+  const submit = async () => {
+    setTried(true);
+    if (!selSup) return showToast("Please select a supplier", "error");
+    if (!form.location) return showToast("Please select a business location", "error");
+    if (items.length === 0) return showToast("Please add at least one product", "error");
+    const bad = items.findIndex((it) => num(it.qty) <= 0);
+    if (bad >= 0) return showToast(`Row ${bad + 1}: quantity must be greater than 0`, "error");
+    const badCost = items.findIndex((it) => num(it.unitCost) < 0);
+    if (badCost >= 0) return showToast(`Row ${badCost + 1}: unit cost cannot be negative`, "error");
+    if (grand <= 0 && form.purchStatus !== "Cancelled") return showToast("Net total must be greater than 0", "error");
+    if (paid > grand + 0.005) return showToast("Amount paid cannot be more than the net total", "error");
+
     setSaving(true);
-    try{
-      const paid=parseFloat(form.payAmt)||0;
-     const body={supplier_id:selSup.id,supplier_name:selSup.name,location:form.location,reference_no:form.refNo||null,invoice_no:form.invoiceNo||null,purchase_status:form.purchStatus,pay_term:form.payTerm||null,tax_label:form.taxLabel,discount_type:form.discType,discount_amount:discVal,shipping_charges:ship,subtotal:sub,tax_amount:tax,grand_total:grand,amount_paid:paid,payment_amount:paid,payment_due:Math.max(0,grand-paid),payment_status:paid>=grand&&grand>0?"Paid":paid>0?"Partial":"Due",items:items.map(i=>({product_id:i.id,product_name:i.name,product_sku:i.sku||null,quantity:i.qty,unit_cost:i.unitCost,discount_pct:i.discPct,line_total:i.lineTotal,margin_pct:i.marginPct,selling_price:i.sellingPrice,is_capital_item:i.isCapital||false,asset_category:i.assetCategory||null,useful_life_yrs:i.usefulLife||null})),notes:form.payNote||null,shipping_details:null,payment:paid>0?{amount:paid,payment_method:form.payMethod,note:form.payNote||null}:null};
-      if(isEdit){await apiFetch("PUT",`/purchases/${editData.id}`,body);showToast("Purchase updated!","success");}
-      else{await apiFetch("POST","/purchases",body);showToast("Purchase created!","success");}
-      setTimeout(()=>onSubmit(),1200);
-    }catch(err){showToast(err.message||"Failed to save","error");}
-    finally{setSaving(false);}
+    try {
+      const body = {
+        supplier_id: selSup.id, supplier_name: selSup.name, location: form.location,
+        reference_no: form.refNo || null, invoice_no: form.invoiceNo || null,
+        purchase_date: form.purchDate || today,
+        purchase_status: form.purchStatus, pay_term: form.payTerm || null,
+        tax_label: form.taxLabel, tax_rate: taxPct,
+        discount_type: form.discType, discount_amount: form.discType === "Percentage" ? discInput : discVal,
+        shipping_charges: ship, subtotal: sub, tax_amount: tax, grand_total: grand,
+        amount_paid: paid, payment_amount: paid, payment_due: due, payment_status: payStatus,
+        payment_method: form.payMethod, payment_note: form.payNote || null,
+        notes: form.notes || null,
+        items: items.map((it, i) => ({
+          product_id: it.id, product_name: it.name, product_sku: it.sku || null,
+          quantity: num(it.qty), unit_cost: num(it.unitCost), discount_pct: Math.min(100, Math.max(0, num(it.discPct))),
+          line_total: lines[i].lineTotal, margin_pct: num(it.marginPct), selling_price: lines[i].sellingPrice,
+          is_capital_item: !!it.isCapital, asset_category: it.assetCategory || null, useful_life_yrs: num(it.usefulLife) || null,
+        })),
+      };
+      if (isEdit) { await apiFetch("PUT", `/purchases/${editData.id}`, body); showToast("Purchase updated!", "success"); }
+      else { await apiFetch("POST", "/purchases", body); showToast("Purchase created!", "success"); }
+      setTimeout(() => onSubmit(), 900);
+    } catch (err) {
+      showToast(err.message || "Failed to save", "error");
+    } finally {
+      setSaving(false);
+    }
   };
 
-  return(
-    <div style={{fontFamily:"'Segoe UI',-apple-system,sans-serif",maxWidth:1100}}>
+  const filteredSup = suppliers.filter((s) => !supSearch || s.name.toLowerCase().includes(supSearch.toLowerCase())).slice(0, 10);
+  const filteredProd = prodSugg.filter((p) => !prodSearch || p.name?.toLowerCase().includes(prodSearch.toLowerCase()) || p.sku?.toLowerCase().includes(prodSearch.toLowerCase()));
+  const sumRow = { display: "flex", justifyContent: "space-between", fontSize: 13, color: "#4b5563", padding: "5px 0" };
+
+  return (
+    <div style={{ fontFamily: "'Segoe UI',-apple-system,sans-serif", width: "100%" }}>
       {ToastEl}
-      <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:24}}>
+
+      {/* Page header */}
+      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 20 }}>
         <button onClick={onCancel} style={BG}>← Back</button>
         <div>
-          <h2 style={{fontSize:22,fontWeight:700,margin:0,color:"#111827"}}>{isEdit?"Edit":"Add"} Purchase</h2>
-          <div style={{fontSize:12,color:"#9ca3af",marginTop:2}}>Home / Purchases / {isEdit?"Edit":"Add"}</div>
+          <h2 style={{ fontSize: 22, fontWeight: 700, margin: 0, color: "#111827" }}>{isEdit ? "Edit" : "Add"} Purchase</h2>
+          <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>Home / Purchases / {isEdit ? "Edit" : "Add"}</div>
         </div>
       </div>
 
+      {/* 1. Purchase information */}
       <div style={FC}>
-        <div style={ST}>Purchase Information</div>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:16}}>
-          <div>
+        <div style={cardHead}><div><h3 style={cardTitle}>Purchase Information</h3><div style={cardSub}>Supplier, location and status of this purchase order</div></div></div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 16 }}>
+          <div style={fieldWrap}>
             <label style={LB}>Supplier *</label>
-            <div style={{position:"relative"}}>
-              <div style={{display:"flex",alignItems:"center",border:"1px solid #d1d5db",borderRadius:8,background:"#fff"}}>
-                <span style={{padding:"0 10px",color:"#9ca3af"}}>👤</span>
-                <input value={supSearch} onChange={e=>{setSupSearch(e.target.value);setShowSupDrop(true);if(!e.target.value)setSelSup(null);}} onFocus={()=>setShowSupDrop(true)} onBlur={()=>setTimeout(()=>setShowSupDrop(false),150)} placeholder="Search supplier..." style={{...INP,border:"none",flex:1}} autoComplete="off"/>
-              </div>
-              {selSup&&<div style={{fontSize:11,color:"#16a34a",marginTop:3,fontWeight:500}}>✓ {selSup.name}</div>}
-              {showSupDrop&&<div style={DD}>{suppliers.filter(s=>!supSearch||s.name.toLowerCase().includes(supSearch.toLowerCase())).slice(0,10).map(s=><div key={s.id} onMouseDown={()=>{setSelSup(s);setSupSearch(s.name);setShowSupDrop(false);}} style={DI} onMouseEnter={e=>e.currentTarget.style.background="#f0fdf4"} onMouseLeave={e=>e.currentTarget.style.background="#fff"}><div style={{fontWeight:600,fontSize:13}}>{s.name}</div>{s.mobile&&<div style={{fontSize:11,color:"#9ca3af"}}>{s.mobile}</div>}</div>)}{suppliers.filter(s=>!supSearch||s.name.toLowerCase().includes(supSearch.toLowerCase())).length===0&&<div style={{padding:"12px",color:"#9ca3af",fontSize:13,textAlign:"center"}}>No suppliers found</div>}</div>}
+            <div style={{ position: "relative" }}>
+              <input value={supSearch} placeholder="Search supplier…" autoComplete="off"
+                onChange={(e) => { setSupSearch(e.target.value); setShowSupDrop(true); if (selSup) setSelSup(null); }}
+                onFocus={() => setShowSupDrop(true)} onBlur={() => setTimeout(() => setShowSupDrop(false), 150)}
+                style={{ ...INP, ...(tried && !selSup ? errBorder : {}) }} />
+              {showSupDrop && (
+                <div style={DD}>
+                  {filteredSup.map((s) => (
+                    <div key={s.id} style={DI} onMouseDown={() => { setSelSup(s); setSupSearch(s.name); setShowSupDrop(false); }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f0fdf4")} onMouseLeave={(e) => (e.currentTarget.style.background = "#fff")}>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>{s.name}</div>
+                      {s.mobile && <div style={{ fontSize: 11, color: "#9ca3af" }}>{s.mobile}</div>}
+                    </div>
+                  ))}
+                  {filteredSup.length === 0 && <div style={{ padding: 12, color: "#9ca3af", fontSize: 13, textAlign: "center" }}>No suppliers found</div>}
+                </div>
+              )}
+            </div>
+            {selSup && <div style={{ fontSize: 11, color: "#16a34a", fontWeight: 600 }}>✓ {selSup.name}</div>}
+          </div>
+          <div style={fieldWrap}><label style={LB}>Reference No</label><input value={form.refNo} onChange={(e) => set("refNo", e.target.value)} style={INP} placeholder="Auto-generated" /></div>
+          <div style={fieldWrap}><label style={LB}>Supplier Invoice No</label><input value={form.invoiceNo} onChange={(e) => set("invoiceNo", e.target.value)} style={INP} placeholder="Optional" /></div>
+          <div style={fieldWrap}><label style={LB}>Purchase Date *</label><input type="date" value={form.purchDate} max={today} onChange={(e) => set("purchDate", e.target.value)} style={INP} /></div>
+
+          <div style={fieldWrap}>
+            <label style={LB}>Business Location *</label>
+            <select value={form.location} onChange={(e) => set("location", e.target.value)} style={{ ...INP, ...(tried && !form.location ? errBorder : {}) }}>
+              <option value="">{locationNames.length === 0 ? "Loading…" : "Please select"}</option>
+              {locationNames.map((l) => <option key={l}>{l}</option>)}
+            </select>
+          </div>
+          <div style={fieldWrap}>
+            <label style={LB}>Purchase Status *</label>
+            <select value={form.purchStatus} onChange={(e) => set("purchStatus", e.target.value)} style={INP}>{PSTS.map((s) => <option key={s}>{s}</option>)}</select>
+          </div>
+          <div style={fieldWrap}><label style={LB}>Pay Term</label><input value={form.payTerm} onChange={(e) => set("payTerm", e.target.value)} style={INP} placeholder="e.g. 30 Days" /></div>
+          <div style={{ ...fieldWrap, justifyContent: "flex-end" }}>
+            <div style={{ fontSize: 12, padding: "9px 12px", borderRadius: 8, background: form.purchStatus === "Received" ? "#f0fdf4" : "#f9fafb", color: form.purchStatus === "Received" ? "#15803d" : "#6b7280", border: `1px solid ${form.purchStatus === "Received" ? "#bbf7d0" : "#e5e7eb"}` }}>
+              {form.purchStatus === "Received" ? `Stock will be added to ${form.location || "the selected location"} on save.` : "Stock is added only when the status is Received."}
             </div>
           </div>
-          <div><label style={LB}>Reference No</label><input value={form.refNo} onChange={e=>set("refNo",e.target.value)} style={INP} placeholder="Auto-generated"/></div>
-          <div><label style={LB}>Invoice No</label><input value={form.invoiceNo} onChange={e=>set("invoiceNo",e.target.value)} style={INP} placeholder="Optional"/></div>
-          <div><label style={LB}>Purchase Status *</label><select value={form.purchStatus} onChange={e=>set("purchStatus",e.target.value)} style={INP}>{PSTS.map(s=><option key={s}>{s}</option>)}</select></div>
-        </div>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:16,marginTop:14}}>
-          <div><label style={LB}>Business Location *</label><select value={form.location} onChange={e=>set("location",e.target.value)} style={INP}><option value="">{locationNames.length===0?"Loading…":"Please Select"}</option>{locationNames.map(l=><option key={l}>{l}</option>)}</select></div>
-          <div><label style={LB}>Pay Term</label><input value={form.payTerm} onChange={e=>set("payTerm",e.target.value)} style={INP} placeholder="e.g. 30 Days"/></div>
-          <div><label style={LB}>Purchase Date</label><input readOnly value={new Date().toLocaleString()} style={{...INP,background:"#f9fafb",color:"#6b7280"}}/></div>
-          <div><label style={LB}>Attach Document</label><div style={{display:"flex",gap:8}}><input readOnly value={docFile?.name||""} style={{...INP,flex:1}} placeholder="No file chosen"/><label style={{background:"#2563eb",color:"#fff",border:"none",borderRadius:8,padding:"9px 14px",fontSize:13,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap"}}>Browse<input type="file" hidden onChange={e=>setDocFile(e.target.files[0])}/></label></div></div>
         </div>
       </div>
 
-      <div style={{...FC,marginTop:16}}>
-        <div style={ST}>Products</div>
-        <div style={{display:"flex",justifyContent:"center",marginBottom:16}}>
-          <div style={{position:"relative",width:"75%"}}>
-            <span style={{position:"absolute",left:12,top:"50%",transform:"translateY(-50%)",color:searchingProd?"#f59e0b":"#9ca3af",zIndex:1}}>{searchingProd?"⏳":"🔍"}</span>
-            <input value={prodSearch} onChange={e=>searchProd(e.target.value)} onFocus={loadProds} onBlur={()=>setTimeout(()=>setShowProdDrop(false),150)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addManual();}if(e.key==="Escape")setShowProdDrop(false);}} placeholder="Type product name or SKU to search..." style={{...INP,paddingLeft:38}} autoComplete="off"/>
-            {showProdDrop&&prodSugg.length>0&&<div style={{...DD,maxHeight:260}}>{prodSugg.filter(p=>!prodSearch||p.name?.toLowerCase().includes(prodSearch.toLowerCase())||p.sku?.toLowerCase().includes(prodSearch.toLowerCase())).map((p,i)=><div key={p.id||i} onMouseDown={()=>selProd(p)} style={{...DI,display:"flex",justifyContent:"space-between"}} onMouseEnter={e=>e.currentTarget.style.background="#f0fdf4"} onMouseLeave={e=>e.currentTarget.style.background="#fff"}><div><div style={{fontWeight:600,fontSize:13}}>{p.name}</div>{p.sku&&<div style={{fontSize:11,color:"#9ca3af"}}>SKU: {p.sku}</div>}</div><div style={{fontWeight:600,color:"#16a34a",fontSize:13}}>{(p.default_price ?? p.unit_purchase_price ?? p.purchase_price)?`₹${parseFloat(p.default_price ?? p.unit_purchase_price ?? p.purchase_price).toFixed(2)}`:"—"}</div></div>)}{prodSearch&&<div onMouseDown={addManual} style={{...DI,color:"#2563eb",fontWeight:600,textAlign:"center",borderTop:"1px solid #f3f4f6"}}>＋ Add "{prodSearch}" manually</div>}</div>}
-          </div>
-          <button onClick={addManual} style={{marginLeft:10,background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:8,color:"#2563eb",fontWeight:600,cursor:"pointer",fontSize:13,padding:"0 16px"}}>＋ Add</button>
+      {/* 2. Products */}
+      <div style={{ ...FC, marginTop: 16 }}>
+        <div style={cardHead}>
+          <div><h3 style={cardTitle}>Products</h3><div style={cardSub}>Search by name or SKU and add items to this purchase</div></div>
+          <div style={{ fontSize: 12, color: "#6b7280" }}>{items.length} item{items.length === 1 ? "" : "s"}</div>
         </div>
 
-        <div style={{overflowX:"auto"}}>
-          <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
-          <thead><tr style={{background:"#f0fdf4",borderBottom:"2px solid #bbf7d0"}}>{["#","Product Name","Qty","Unit Cost","Disc %","Cost (ex disc)","Line Total","Margin %","Selling Price","Capital Asset",""].map(h=><th key={h} style={{padding:"10px",textAlign:"left",fontWeight:700,color:"#15803d",fontSize:12,whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead>
+        <div style={{ display: "flex", gap: 10, marginBottom: 16, maxWidth: 760 }}>
+          <div style={{ position: "relative", flex: 1 }}>
+            <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: searchingProd ? "#f59e0b" : "#9ca3af", zIndex: 1 }}>{searchingProd ? "⏳" : "🔍"}</span>
+            <input value={prodSearch} onChange={(e) => onProdChange(e.target.value)} onFocus={onProdFocus} onBlur={() => setTimeout(() => setShowProdDrop(false), 150)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); filteredProd.length > 0 ? addProduct(filteredProd[0]) : addManual(); } if (e.key === "Escape") setShowProdDrop(false); }}
+              placeholder="Type product name or SKU to search…" style={{ ...INP, paddingLeft: 38, ...(tried && items.length === 0 ? errBorder : {}) }} autoComplete="off" />
+            {showProdDrop && (filteredProd.length > 0 || prodSearch) && (
+              <div style={{ ...DD, maxHeight: 280 }}>
+                {filteredProd.map((p, i) => (
+                  <div key={p.id || i} onMouseDown={() => addProduct(p)} style={{ ...DI, display: "flex", justifyContent: "space-between", gap: 12 }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = "#f0fdf4")} onMouseLeave={(e) => (e.currentTarget.style.background = "#fff")}>
+                    <div><div style={{ fontWeight: 600, fontSize: 13 }}>{p.name}</div>{p.sku && <div style={{ fontSize: 11, color: "#9ca3af" }}>SKU: {p.sku}</div>}</div>
+                    <div style={{ fontWeight: 600, color: "#16a34a", fontSize: 13 }}>{(p.default_price ?? p.unit_purchase_price ?? p.purchase_price) != null ? fmtINR(p.default_price ?? p.unit_purchase_price ?? p.purchase_price) : "—"}</div>
+                  </div>
+                ))}
+                {prodSearch && (
+                  <div onMouseDown={addManual} style={{ ...DI, color: "#2563eb", fontSize: 13, fontWeight: 600 }}>＋ Add “{prodSearch}” as a manual item (not linked to stock)</div>
+                )}
+              </div>
+            )}
+          </div>
+          <button onClick={addManual} style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 8, color: "#2563eb", fontWeight: 600, cursor: "pointer", fontSize: 13, padding: "0 18px" }}>＋ Add</button>
+        </div>
+
+        <div style={{ overflowX: "auto", border: "1px solid #e5e7eb", borderRadius: 10 }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead>
+              <tr>
+                {["#", "Product", "Qty", "Unit Cost", "Disc %", "Net Cost", "Line Total", "Margin %", "Selling Price", "Fixed Asset", ""].map((h, i) => (
+                  <th key={i} style={{ ...th, textAlign: [2, 3, 4, 5, 6, 7, 8].includes(i) ? "right" : "left" }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
             <tbody>
-              {items.length===0?<tr><td colSpan={11} style={{textAlign:"center",padding:40,color:"#9ca3af",fontSize:14}}>No products added — search above to add</td></tr>
-              :items.map((item,i)=>{const cxd=item.unitCost*(1-item.discPct/100);return(<tr key={i} style={{borderBottom:"1px solid #f3f4f6"}} onMouseEnter={e=>e.currentTarget.style.background="#fafafa"} onMouseLeave={e=>e.currentTarget.style.background="transparent"}><td style={TD}><span style={{fontWeight:600,color:"#6b7280"}}>{i+1}</span></td><td style={TD}><div style={{fontWeight:600}}>{item.name}</div>{item.sku&&<div style={{fontSize:11,color:"#9ca3af"}}>{item.sku}</div>}</td><td style={TD}><input type="number" defaultValue={item.qty} min={1} style={{...INP,width:60,padding:"6px 8px"}} onChange={e=>updItem(i,"qty",e.target.value)}/></td><td style={TD}><input type="number" defaultValue={item.unitCost} min={0} style={{...INP,width:80,padding:"6px 8px"}} onChange={e=>updItem(i,"unitCost",e.target.value)}/></td><td style={TD}><input type="number" defaultValue={item.discPct} min={0} max={100} style={{...INP,width:60,padding:"6px 8px"}} onChange={e=>updItem(i,"discPct",e.target.value)}/></td><td style={TD}>₹{cxd.toFixed(2)}</td><td style={TD}><b style={{color:"#15803d"}}>₹{item.lineTotal.toFixed(2)}</b></td><td style={TD}><input type="number" defaultValue={item.marginPct} min={0} style={{...INP,width:60,padding:"6px 8px"}} onChange={e=>updItem(i,"marginPct",e.target.value)}/></td><td style={TD}><span style={{color:"#7c3aed",fontWeight:600}}>₹{item.sellingPrice.toFixed(2)}</span></td><td style={TD}><div style={{display:"flex",flexDirection:"column",gap:4,minWidth:120}}><label style={{display:"flex",alignItems:"center",gap:5,fontSize:11,cursor:"pointer"}}><input type="checkbox" checked={!!item.isCapital} onChange={()=>toggleCapital(i)} style={{width:14,height:14,cursor:"pointer"}}/>Fixed Asset</label>{item.isCapital&&<><input placeholder="Category" defaultValue={item.assetCategory} onChange={e=>updItemText(i,"assetCategory",e.target.value)} style={{...INP,width:110,padding:"4px 6px",fontSize:11}}/><input type="number" placeholder="Life (yrs)" defaultValue={item.usefulLife} min={1} onChange={e=>updItemText(i,"usefulLife",e.target.value)} style={{...INP,width:110,padding:"4px 6px",fontSize:11}}/></>}</div></td><td style={TD}><button onClick={()=>setItems(items.filter((_,idx)=>idx!==i))} style={{background:"#fee2e2",border:"1px solid #fca5a5",borderRadius:6,color:"#dc2626",cursor:"pointer",padding:"5px 10px"}}>🗑</button></td></tr>);})}
+              {items.length === 0 ? (
+                <tr><td colSpan={11} style={{ textAlign: "center", padding: 44, color: "#9ca3af", fontSize: 14 }}>No products added yet — search above to add items</td></tr>
+              ) : items.map((it, i) => {
+                const ln = lines[i];
+                return (
+                  <Fragment key={it.key}>
+                    <tr style={{ borderBottom: it.isCapital ? "none" : "1px solid #f3f4f6" }}>
+                      <td style={{ ...TD, color: "#6b7280", fontWeight: 600 }}>{i + 1}</td>
+                      <td style={{ ...TD, minWidth: 180 }}>
+                        <div style={{ fontWeight: 600 }}>{it.name}</div>
+                        <div style={{ fontSize: 11, color: "#9ca3af" }}>{it.sku || ""}{!it.id && <span style={{ color: "#d97706", fontWeight: 600 }}>{it.sku ? " · " : ""}Manual item – no stock update</span>}</div>
+                      </td>
+                      <td style={TD}><input type="number" min="0" step="any" value={it.qty} onChange={(e) => updItem(it.key, "qty", e.target.value)} style={{ ...cellInp, width: 72, ...(num(it.qty) <= 0 ? errBorder : {}) }} /></td>
+                      <td style={TD}><input type="number" min="0" step="any" value={it.unitCost} onChange={(e) => updItem(it.key, "unitCost", e.target.value)} style={{ ...cellInp, width: 96 }} /></td>
+                      <td style={TD}><input type="number" min="0" max="100" step="any" value={it.discPct} onChange={(e) => updItem(it.key, "discPct", e.target.value)} style={{ ...cellInp, width: 68 }} /></td>
+                      <td style={{ ...TD, textAlign: "right", color: "#6b7280" }}>{fmtINR(ln.net)}</td>
+                      <td style={{ ...TD, textAlign: "right" }}><b style={{ color: "#15803d" }}>{fmtINR(ln.lineTotal)}</b></td>
+                      <td style={TD}><input type="number" min="0" step="any" value={it.marginPct} onChange={(e) => updItem(it.key, "marginPct", e.target.value)} style={{ ...cellInp, width: 68 }} /></td>
+                      <td style={{ ...TD, textAlign: "right" }}><span style={{ color: "#7c3aed", fontWeight: 600 }}>{fmtINR(ln.sellingPrice)}</span></td>
+                      <td style={TD}>
+                        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" }}>
+                          <input type="checkbox" checked={!!it.isCapital} onChange={(e) => updItem(it.key, "isCapital", e.target.checked)} style={{ width: 14, height: 14, cursor: "pointer" }} />Capital
+                        </label>
+                      </td>
+                      <td style={TD}><button onClick={() => delItem(it.key)} title="Remove" style={{ background: "#fee2e2", border: "1px solid #fca5a5", borderRadius: 6, color: "#dc2626", cursor: "pointer", padding: "5px 10px" }}>🗑</button></td>
+                    </tr>
+                    {it.isCapital && (
+                      <tr style={{ borderBottom: "1px solid #f3f4f6", background: "#fffbeb" }}>
+                        <td />
+                        <td colSpan={10} style={{ padding: "8px 12px 12px" }}>
+                          <div style={{ display: "flex", gap: 12, alignItems: "center", fontSize: 12, color: "#92400e" }}>
+                            <span style={{ fontWeight: 600 }}>Fixed asset details:</span>
+                            <input placeholder="Category (e.g. Plant & Machinery)" value={it.assetCategory} onChange={(e) => updItem(it.key, "assetCategory", e.target.value)} style={{ ...INP, width: 240, padding: "6px 9px" }} />
+                            <input type="number" min="1" placeholder="Life (yrs)" value={it.usefulLife} onChange={(e) => updItem(it.key, "usefulLife", e.target.value)} style={{ ...INP, width: 110, padding: "6px 9px" }} />
+                            <span>A Fixed Asset entry is created automatically when you save.</span>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>
 
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginTop:20,gap:24,flexWrap:"wrap"}}>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14,minWidth:320}}>
-            <div><label style={LB}>Discount Type</label><select value={form.discType} onChange={e=>set("discType",e.target.value)} style={INP}>{["None","Percentage","Fixed"].map(t=><option key={t}>{t}</option>)}</select></div>
-            <div><label style={LB}>Discount Amount</label><input type="number" min={0} value={form.discAmt} onChange={e=>set("discAmt",e.target.value)} style={INP}/></div>
-            <div><label style={LB}>Purchase Tax</label><select value={form.taxLabel} onChange={e=>set("taxLabel",e.target.value)} style={INP}>{Object.keys(taxMap).map(t=><option key={t}>{t}</option>)}</select></div>
-            <div><label style={LB}>Shipping Charges</label><input type="number" min={0} value={form.shipping} onChange={e=>set("shipping",e.target.value)} style={INP}/></div>
+        {/* Adjustments + summary */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginTop: 22, gap: 28, flexWrap: "wrap" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, minWidth: 340, flex: 1, maxWidth: 520 }}>
+            <div style={fieldWrap}><label style={LB}>Discount Type</label><select value={form.discType} onChange={(e) => set("discType", e.target.value)} style={INP}>{["None", "Percentage", "Fixed"].map((t) => <option key={t}>{t}</option>)}</select></div>
+            <div style={fieldWrap}><label style={LB}>Discount {form.discType === "Percentage" ? "(%)" : "Amount (₹)"}</label><input type="number" min="0" step="any" disabled={form.discType === "None"} value={form.discAmt} onChange={(e) => set("discAmt", e.target.value)} style={{ ...INP, background: form.discType === "None" ? "#f9fafb" : "#fff" }} /></div>
+            <div style={fieldWrap}><label style={LB}>Purchase Tax</label><select value={form.taxLabel} onChange={(e) => set("taxLabel", e.target.value)} style={INP}>{Object.keys(taxMap).map((t) => <option key={t} value={t}>{taxText(t)}</option>)}</select></div>
+            <div style={fieldWrap}><label style={LB}>Shipping Charges (₹)</label><input type="number" min="0" step="any" value={form.shipping} onChange={(e) => set("shipping", e.target.value)} style={INP} /></div>
+            <div style={{ ...fieldWrap, gridColumn: "1 / -1" }}><label style={LB}>Notes</label><textarea rows={2} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional notes about this purchase" style={{ ...INP, resize: "vertical", fontFamily: "inherit" }} /></div>
           </div>
-          <div style={{background:"#f0fdf4",borderRadius:10,padding:"16px 24px",minWidth:220,textAlign:"right",border:"1px solid #bbf7d0"}}>
-            <div style={{fontSize:13,color:"#6b7280",marginBottom:4}}>Total Items: <b style={{color:"#111"}}>{items.length}</b></div>
-            <div style={{fontSize:13,color:"#6b7280"}}>Sub Total: <b>{fmtINR(sub)}</b></div>
-            {discVal>0&&<div style={{fontSize:13,color:"#dc2626"}}>Discount: <b>-{fmtINR(discVal)}</b></div>}
-            {tax>0&&<div style={{fontSize:13,color:"#6b7280"}}>Tax: <b>{fmtINR(tax)}</b></div>}
-            {ship>0&&<div style={{fontSize:13,color:"#6b7280"}}>Shipping: <b>{fmtINR(ship)}</b></div>}
-            <div style={{fontWeight:800,fontSize:20,color:"#15803d",marginTop:8,borderTop:"1px solid #bbf7d0",paddingTop:8}}>Net Total: {fmtINR(grand)}</div>
+
+          <div style={{ background: "#f8fafc", borderRadius: 12, padding: "16px 22px", width: 320, border: "1px solid #e5e7eb" }}>
+            <div style={sumRow}><span>Total Items</span><b style={{ color: "#111" }}>{items.length}</b></div>
+            <div style={sumRow}><span>Sub Total</span><b style={{ color: "#111" }}>{fmtINR(sub)}</b></div>
+            {discVal > 0 && <div style={{ ...sumRow, color: "#dc2626" }}><span>Discount</span><b>−{fmtINR(discVal)}</b></div>}
+            {tax > 0 && <div style={sumRow}><span>Tax ({form.taxLabel})</span><b style={{ color: "#111" }}>{fmtINR(tax)}</b></div>}
+            {ship > 0 && <div style={sumRow}><span>Shipping</span><b style={{ color: "#111" }}>{fmtINR(ship)}</b></div>}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: 8, paddingTop: 12, borderTop: "1px solid #d1d5db" }}>
+              <span style={{ fontWeight: 700, color: "#374151" }}>Net Total</span>
+              <span style={{ fontWeight: 800, fontSize: 22, color: "#15803d" }}>{fmtINR(grand)}</span>
+            </div>
           </div>
         </div>
       </div>
 
-      <div style={{...FC,marginTop:16}}>
-        <div style={ST}>Payment Details</div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:16}}>
-          <div><label style={LB}>Amount Paid</label><input type="number" min={0} value={form.payAmt} onChange={e=>set("payAmt",e.target.value)} style={INP}/></div>
-          <div><label style={LB}>Payment Method</label><select value={form.payMethod} onChange={e=>set("payMethod",e.target.value)} style={INP}>{PMTS.map(m=><option key={m}>{m}</option>)}</select></div>
-          <div><label style={LB}>Payment Note</label><input value={form.payNote} onChange={e=>set("payNote",e.target.value)} style={INP} placeholder="Optional"/></div>
+      {/* 3. Payment */}
+      <div style={{ ...FC, marginTop: 16 }}>
+        <div style={cardHead}><div><h3 style={cardTitle}>Payment Details</h3><div style={cardSub}>Record any amount already paid to the supplier</div></div>
+          <span style={{ fontSize: 12, fontWeight: 700, padding: "4px 12px", borderRadius: 20, color: payColor, background: `${payColor}15`, border: `1px solid ${payColor}40` }}>{payStatus}</span>
         </div>
-        <div style={{marginTop:12,padding:"10px 14px",background:"#f9fafb",borderRadius:8,fontSize:13,color:"#374151",display:"flex",gap:24,flexWrap:"wrap"}}>
-          <span>Grand Total: <b style={{color:"#15803d"}}>{fmtINR(grand)}</b></span>
-          <span>Amount Paid: <b style={{color:"#2563eb"}}>{fmtINR(parseFloat(form.payAmt)||0)}</b></span>
-          <span>Payment Due: <b style={{color:Math.max(0,grand-(parseFloat(form.payAmt)||0))>0?"#dc2626":"#16a34a"}}>{fmtINR(Math.max(0,grand-(parseFloat(form.payAmt)||0)))}</b></span>
-          <span>Status: <b>{(parseFloat(form.payAmt)||0)>=grand&&grand>0?"Paid":(parseFloat(form.payAmt)||0)>0?"Partial":"Due"}</b></span>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 16 }}>
+          <div style={fieldWrap}>
+            <label style={LB}>Amount Paid (₹)</label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input type="number" min="0" step="any" value={form.payAmt} onChange={(e) => set("payAmt", e.target.value)} style={{ ...INP, ...(paid > grand + 0.005 ? errBorder : {}) }} />
+              <button type="button" onClick={() => set("payAmt", String(grand))} style={{ ...BG, padding: "0 12px", whiteSpace: "nowrap", fontSize: 12 }}>Pay full</button>
+            </div>
+            {paid > grand + 0.005 && <div style={{ fontSize: 11, color: "#dc2626" }}>Cannot be more than the net total</div>}
+          </div>
+          <div style={fieldWrap}><label style={LB}>Payment Method</label><select value={form.payMethod} onChange={(e) => set("payMethod", e.target.value)} style={INP}>{PMTS.map((m) => <option key={m}>{m}</option>)}</select></div>
+          <div style={fieldWrap}><label style={LB}>Payment Note</label><input value={form.payNote} onChange={(e) => set("payNote", e.target.value)} style={INP} placeholder="Optional" /></div>
+        </div>
+        <div style={{ marginTop: 14, padding: "12px 16px", background: "#f9fafb", borderRadius: 8, fontSize: 13, color: "#374151", display: "flex", gap: 28, flexWrap: "wrap" }}>
+          <span>Net Total: <b style={{ color: "#15803d" }}>{fmtINR(grand)}</b></span>
+          {retTotal > 0 && <span>Returned: <b style={{ color: "#b45309" }}>−{fmtINR(retTotal)}</b></span>}
+          {retTotal > 0 && <span>After Return: <b style={{ color: "#15803d" }}>{fmtINR(grand - retTotal)}</b></span>}
+          <span>Paid: <b style={{ color: "#2563eb" }}>{fmtINR(paid)}</b></span>
+          {retRefunded > 0 && <span>Refund Received: <b style={{ color: "#2563eb" }}>{fmtINR(retRefunded)}</b></span>}
+          <span>Balance Due: <b style={{ color: due > 0 ? "#dc2626" : "#16a34a" }}>{fmtINR(due)}</b></span>
+                    {supplierOwes > 0 && <span>Supplier owes you: <b style={{ color: "#15803d" }}>{fmtINR(supplierOwes)}</b></span>}
         </div>
       </div>
 
-      <div style={{display:"flex",justifyContent:"center",gap:12,marginTop:28}}>
+      {/* Actions */}
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, marginTop: 24, paddingBottom: 30 }}>
         <button onClick={onCancel} style={BG}>Cancel</button>
-        <button onClick={submit} disabled={saving} style={{...GN,opacity:saving?0.7:1,minWidth:180}}>{saving?"Saving…":isEdit?"Update Purchase":"Submit Purchase"}</button>
+        <button onClick={submit} disabled={saving} style={{ ...GN, opacity: saving ? 0.7 : 1, minWidth: 190 }}>{saving ? "Saving…" : isEdit ? "Update Purchase" : "Submit Purchase"}</button>
       </div>
     </div>
   );
@@ -284,7 +515,8 @@ export default function Purchases(){
   const [fTo,setFTo]=useState("");
   const [selected,setSelected]=useState([]);
   const [confirmBulk,setConfirmBulk]=useState(false);
-  const [bulkDeleting,setBulkDeleting]=useState(false); 
+  const [bulkDeleting,setBulkDeleting]=useState(false);
+  const [sendingId,setSendingId]=useState(null); 
 
   useEffect(()=>{if(isCreate&&view!=="add")setView("add");if(!isCreate&&view==="add")setView("list");},[location.pathname]);
   useEffect(()=>{fetch(`${BASE_URL}/contacts?contactType=Suppliers&limit=500`,{headers:authHeaders()}).then(r=>r.json()).then(d=>setSuppliers((d.contacts||[]).map(c=>({id:c.id,name:(c.name||c.business_name||"").trim()||`#${c.id}`})))).catch(()=>{});},[]);
@@ -316,10 +548,27 @@ export default function Purchases(){
   useEffect(()=>setPage(1),[search,showEntries]);
   useEffect(()=>{setSelected([]);},[purchases]);
 
-    const delPurchase=async()=>{
+  const delPurchase=async()=>{
     if(!confirmDel)return;
     try{await apiFetch("DELETE",`/purchases/${confirmDel.id}`);showToast("Deleted","success");setConfirmDel(null);load();}
     catch(err){showToast(err.message,"error");setConfirmDel(null);}
+  };
+
+  const sendToSupplier=async(r)=>{
+    if(sendingId)return;
+    const nextRev=r.po_last_sent_at&&r.po_edited_since_sent?(Number(r.po_revision)||0)+1:null;
+    const what=nextRev?`REVISED order (Rev ${nextRev}) ${r.reference_no||`#${r.id}`}`:`purchase order ${r.reference_no||`#${r.id}`}`;
+    if(!window.confirm(`Email ${what} to ${r.supplier_name||"the supplier"}?`))return;
+    setSendingId(r.id);
+    try{
+         const res=await apiFetch("POST",`/purchases/${r.id}/send-to-supplier`,{});
+      showToast(res.message||"Email sent to supplier","success");
+      load();
+    }catch(err){
+      showToast(err.message||"Failed to send email","error");
+    }finally{
+      setSendingId(null);
+    }
   };
 
   const toggleSelect=(id)=>{setSelected(prev=>prev.includes(id)?prev.filter(x=>x!==id):[...prev,id]);};
@@ -332,11 +581,16 @@ export default function Purchases(){
     if(selected.length===0)return;
     setBulkDeleting(true);
     try{
-      const results=await Promise.allSettled(selected.map(id=>apiFetch("DELETE",`/purchases/${id}`)));
-      const failed=results.filter(r=>r.status==="rejected").length;
-      const okCount=selected.length-failed;
+      // One at a time: each delete reverses stock in its own DB transaction, and
+      // running them in parallel can deadlock on the same product-stock rows.
+      let okCount=0;const errors=[];
+      for(const id of selected){
+        try{await apiFetch("DELETE",`/purchases/${id}`);okCount++;}
+        catch(err){errors.push(err.message||"Failed");}
+      }
+      const failed=errors.length;
       if(failed===0)showToast(`${okCount} purchase(s) deleted`,"success");
-      else showToast(`${okCount} deleted, ${failed} failed`,failed===selected.length?"error":"info");
+      else showToast(`${okCount} deleted, ${failed} failed — ${errors[0]}`,okCount===0?"error":"info");
       setSelected([]);setConfirmBulk(false);load();
     }catch(err){showToast(err.message||"Bulk delete failed","error");setConfirmBulk(false);}
     finally{setBulkDeleting(false);}
@@ -407,7 +661,7 @@ const statCards=[
       onClick:()=>{setFPS("Received");setFPay("");setPage(1);}},
     {label:"PARTIAL",value:purchases.filter(r=>r.payment_status==="Partial").length,sub:"partially paid",color:"#c2410c",
       onClick:()=>{setFPS("");setFPay("Partial");setPage(1);}},
-    {label:"PAYMENT DUE",value:fmtINR(purchases.reduce((s,r)=>s+parseFloat(r.payment_due||0),0)),sub:`${purchases.filter(r=>r.payment_status==="Due").length} pending`,color:"#b91c1c",
+    {label:"PAYMENT DUE",value:fmtINR(purchases.reduce((s,r)=>s+parseFloat((r.net_due ?? r.payment_due)||0),0)),sub:`${purchases.filter(r=>r.payment_status==="Due").length} pending`,color:"#b91c1c",
       onClick:()=>{setFPS("");setFPay("Due");setPage(1);}},
   ];
   return(
@@ -499,17 +753,33 @@ const statCards=[
                     <tr key={r.id||i} style={{borderBottom:"1px solid #f3f4f6",background:selected.includes(r.id)?"#fef2f2":undefined}} onMouseEnter={e=>{if(!selected.includes(r.id))e.currentTarget.style.background="#fafafa";}} onMouseLeave={e=>{if(!selected.includes(r.id))e.currentTarget.style.background="transparent";}}>
                       <td style={TD}><input type="checkbox" checked={selected.includes(r.id)} onChange={()=>toggleSelect(r.id)} style={{width:15,height:15,cursor:"pointer"}}/></td>
                       <td style={TD}>{fmtDate(r.purchase_date)}</td>
-                      <td style={TD}><span style={{fontWeight:600,color:"#111827"}}>{r.reference_no||"—"}</span></td>
+                                  <td style={TD}>
+                        <span style={{fontWeight:600,color:"#111827"}}>{r.reference_no||"—"}</span>
+                        {(()=>{
+                          const open=["Ordered","Pending"].includes(r.purchase_status);
+                          const badge=(bg,fg,text)=>(<span style={{fontSize:10,fontWeight:700,padding:"1px 7px",borderRadius:10,background:bg,color:fg}}>{text}</span>);
+                          if(!r.po_last_sent_at){
+                            return open?(<div style={{marginTop:3}}>{badge("#fee2e2","#b91c1c","✉ Not sent to supplier")}</div>):null;
+                          }
+                          return(
+                            <div style={{marginTop:3,display:"flex",gap:4,flexWrap:"wrap"}}>
+                              {badge("#dcfce7","#15803d",`✓ Sent${Number(r.po_revision)>0?` · Rev ${r.po_revision}`:""}`)}
+                              {r.po_edited_since_sent&&badge("#fef3c7","#b45309","⚠ Edited — resend to supplier")}
+                            </div>
+                          );
+                        })()}
+                      </td>
                       <td style={TD}>{r.location||"—"}</td>
                       <td style={TD}>{r.supplier_name||"—"}</td>
                       <td style={TD}><Badge label={r.purchase_status} cm={PSC}/></td>
                       <td style={TD}><Badge label={r.payment_status} cm={PYC}/></td>
-                      <td style={{...TD,fontWeight:600,color:"#15803d"}}>{fmtINR(r.grand_total)}</td>
-                      <td style={{...TD,fontWeight:600,color:"#b91c1c"}}>{fmtINR(r.payment_due)}</td>
+                    <td style={{...TD,fontWeight:600,color:"#15803d"}}>{fmtINR(r.grand_total)}{Number(r.return_total)>0&&<div style={{fontSize:11,color:"#b45309",fontWeight:500}}>Returned: −{fmtINR(r.return_total)}<br/>Net: {fmtINR(r.net_total)}</div>}</td>
+<td style={{...TD,fontWeight:600,color:"#b91c1c"}}>{fmtINR(r.net_due ?? r.payment_due)}{Number(r.supplier_owes)>0&&<div style={{fontSize:11,color:"#15803d",fontWeight:600}}>Supplier owes: {fmtINR(r.supplier_owes)}</div>}</td>
                       <td style={TD}><span style={{fontSize:12}}>{r.added_by_name||r.added_by||"—"}</span></td>
                       <td style={{...TD,whiteSpace:"nowrap"}}>
-                        <div style={{display:"flex",gap:5}}>
+                                             <div style={{display:"flex",gap:5}}>
                           <button onClick={async()=>{try{const full=await apiFetch("GET",`/purchases/${r.id}`);setViewData(full.purchase||full);}catch{setViewData(r);}setView("view");}} title="View" style={IB("#2563eb")}><IconEye/></button>
+                          <button onClick={()=>sendToSupplier(r)} disabled={sendingId===r.id} title="Send to Supplier (email)" style={{...IB("#16a34a"),opacity:sendingId===r.id?0.5:1}}>{sendingId===r.id?"…":<IconMail/>}</button>
                           <button onClick={()=>openEdit(r)} title="Edit" style={IB("#f59e0b")}><IconEdit/></button>
                           <button onClick={()=>setConfirmDel({id:r.id,ref:r.reference_no||`#${r.id}`})} title="Delete" style={IB("#dc2626")}><IconDel/></button>
                         </div>
