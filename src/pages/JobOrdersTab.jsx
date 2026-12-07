@@ -79,9 +79,32 @@ function PlanCard({ plan }) {
       <Row k="+ Wastage / make-ready sheets" v={fmt(plan.wastage_sheets)} />
       <Row k="Sheets to issue" v={fmt(plan.sheets_gross)} bold />
       {plan.packs != null && <Row k="= Packs" v={fmt(plan.packs)} />}
+      {plan.bundle_label && <Row k="= Bundles" v={plan.bundle_label} bold />}
       {plan.kg != null && <Row k="= Weight (Kg)" v={fmt(plan.kg)} />}
       {plan.board && <Row k={`Stock: ${plan.board}`} v={`${fmt(plan.stock_sheets)} sheets`} />}
       {plan.shortfall_sheets > 0 && <Row k="Shortfall — purchase needed" v={`${fmt(plan.shortfall_sheets)} sheets`} warn bold />}
+    </div>
+  );
+}
+
+// ── Approval summary (shown once a design is approved) ─────────────────────
+function ApprovalSummary({ s }) {
+  if (!s) return null;
+  const Row = ({ k, v }) => (
+    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "3px 0", gap: 12 }}>
+      <span style={{ color: C.gray500 }}>{k}</span><span style={{ fontWeight: 600, color: C.gray700, textAlign: "right" }}>{v}</span>
+    </div>
+  );
+  return (
+    <div style={{ background: C.greenLight, border: `1px solid ${C.greenBorder}`, borderRadius: 8, padding: "10px 12px", marginBottom: 10 }}>
+      <div style={{ fontSize: 13, fontWeight: 700, color: C.green, marginBottom: 6 }}>✓ Approval summary</div>
+      <Row k="Job" v={`${s.job_no} — ${s.job_name}`} />
+      {s.customer_name && <Row k="Customer" v={s.customer_name} />}
+      <Row k="Design version" v={`v${s.design_version}${s.design_file ? ` · ${s.design_file}` : ""}`} />
+      <Row k="Approved by" v={`${s.approved_by || "—"}${s.channel ? ` via ${s.channel.replace("_", " ")}` : ""}`} />
+      <Row k="Approved on" v={dtt(s.approved_at)} />
+      {s.board && <Row k="Board" v={s.board} />}
+      <Row k="Issue" v={`${fmt(s.sheets_to_issue)} sheets${s.bundle_label ? ` (${s.bundle_label})` : ""}${s.kg != null ? ` · ${fmt(s.kg)} Kg` : ""}`} />
     </div>
   );
 }
@@ -219,7 +242,8 @@ function JobDetail({ id, routings, onClose, onChanged, onEdit, show }) {
       <div style={{ ...card, marginTop: 14 }}>
         <div style={{ fontSize: 14, fontWeight: 700, color: C.gray900, marginBottom: 10 }}>Design &amp; Approval</div>
 
-        {st === "approved" && <div style={{ background: C.greenLight, border: `1px solid ${C.greenBorder}`, color: C.green, padding: "10px 12px", borderRadius: 8, fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
+        {job.approval_summary && <ApprovalSummary s={job.approval_summary} />}
+        {st === "approved" && !job.approval_summary && <div style={{ background: C.greenLight, border: `1px solid ${C.greenBorder}`, color: C.green, padding: "10px 12px", borderRadius: 8, fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
           ✓ Design approved on {dtt(job.approved_at)} — ready for production.</div>}
         {st === "revision" && <div style={{ background: C.redBg, border: `1px solid ${C.redBd}`, color: C.red, padding: "10px 12px", borderRadius: 8, fontSize: 13, marginBottom: 10 }}>
           Customer asked for changes. Upload a new design version and send it again.</div>}
@@ -264,7 +288,7 @@ function JobDetail({ id, routings, onClose, onChanged, onEdit, show }) {
         {st === "awaiting_approval" && decision && (
           <div style={{ background: C.gray50, border: `1px solid ${C.gray200}`, borderRadius: 8, padding: 12, marginTop: 6 }}>
             <Grid>
-              {decision === "approved" && <Fld label="Approved by (customer contact) *"><input style={inp} value={dec.approved_by} onChange={e => setDec(p => ({ ...p, approved_by: e.target.value }))} /></Fld>}
+              {decision === "approved" && <Fld label="Customer contact (optional)"><input style={inp} placeholder="Leave empty to record yourself" value={dec.approved_by} onChange={e => setDec(p => ({ ...p, approved_by: e.target.value }))} /></Fld>}
               <Fld label="Received via"><select style={inp} value={dec.channel} onChange={e => setDec(p => ({ ...p, channel: e.target.value }))}>{CHANNELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Fld>
               <Fld label={decision === "approved" ? "Remarks" : "What should change? *"} span><textarea style={{ ...inp, minHeight: 50 }} value={dec.remarks} onChange={e => setDec(p => ({ ...p, remarks: e.target.value }))} /></Fld>
             </Grid>
