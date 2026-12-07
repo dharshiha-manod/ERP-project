@@ -134,7 +134,11 @@ const INDUSTRY_LABELS = {
   food_manufacturing: "Food Manufacturing",
   garments_manufacturing: "Garments Manufacturing",
   // NEW
-  engineering_components_manufacturing: "Engineering Components Manufacturing",
+   engineering_components_manufacturing: "Engineering Components Manufacturing",
+  printing_packaging: "Printing & Packaging",
+  corrugated_packaging: "Corrugated Packaging",
+
+  printing_packaging: "Printing & Packaging",
 };
 
 // NEW

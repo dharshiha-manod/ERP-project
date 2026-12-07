@@ -18,6 +18,12 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useIndustry } from "../context/IndustryContext";
 import { Eye, Pencil, Trash2 } from "lucide-react";
+import OperationsRoutingTab from "./OperationsRoutingTab";
+import WipBoardTab from "./WipBoardTab";
+import JobOrdersTab from "./JobOrdersTab";
+import RoutedWorkOrderModal from "./RoutedWorkOrderModal";
+import EngineReports from "./EngineReports";
+import { createRoutedWorkOrder, attachWoRouting, fetchEngineRoutings, fetchEngineOperations } from "../api/manufacturingAPI";
 // ─── API ──────────────────────────────────────────────────────────────────────
 const API_ORIGIN = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const BASE = `${API_ORIGIN}/api/manufacturing`;
@@ -859,7 +865,7 @@ const openEdit = r => { setForm({ product_id: r.product_id || "", product_name: 
     { k: "quantity",     l: "Base Qty",    render: (v, r) => `${v} ${r.unit}` },
     { k: "version",      l: "Version",     render: v => <span style={{ fontSize: 12, color: C.gray500 }}>{v}</span> },
     { k: "ingredients",  l: "Components",  render: v => <span style={{ fontWeight: 600, color: C.green }}>{v?.length || 0} items</span> },
-    { k: "ingredients",  l: "Total Cost",  render: (v, r) => <span style={{ fontWeight: 700, color: C.amber }}>₹{totalCost(r).toLocaleString("en-IN")}</span> },
+    { k: "total_cost",  l: "Total Cost",  render: (v, r) => <span style={{ fontWeight: 700, color: C.amber }}>₹{totalCost(r).toLocaleString("en-IN")}</span> },
     { k: "status",       l: "Status",      render: v => <Badge value={v} /> },
   ];
 
@@ -1027,6 +1033,38 @@ const openEdit = r => { setForm({ product_id: r.product_id || "", product_name: 
 // ══════════════════════════════════════════════════════════════════════════════
 // TAB 3 — WORK ORDERS  (product now linked to real Products)
 // ══════════════════════════════════════════════════════════════════════════════
+// ─── Size-wise split (used when the chosen routing has size-tracked stages) ───
+function SizeSplit({ sizes, onChange, quantity }) {
+  const total = sizes.reduce((a, r) => a + (parseFloat(r.qty) || 0), 0);
+  const target = parseFloat(quantity) || 0;
+  const ok = Math.abs(total - target) < 0.001;
+  const upd = (i, k, v) => onChange(sizes.map((r, j) => j === i ? { ...r, [k]: v } : r));
+  return (
+    <div style={{ border: `1px solid ${C.gray200}`, borderRadius: 8, padding: 12, background: C.gray50 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <span style={{ fontSize: 12, fontWeight: 700, color: C.gray700 }}>Size-wise quantity</span>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button type="button" onClick={() => onChange(["S", "M", "L", "XL"].map(z => ({ size: z, qty: "" })))} style={{ padding: "4px 10px", fontSize: 11.5, border: `1px solid ${C.gray300}`, borderRadius: 6, background: C.white, cursor: "pointer", fontFamily: font }}>Use S / M / L / XL</button>
+          <button type="button" onClick={() => onChange([...sizes, { size: "", qty: "" }])} style={{ padding: "4px 10px", fontSize: 11.5, border: `1px solid ${C.gray300}`, borderRadius: 6, background: C.white, cursor: "pointer", fontFamily: font }}>+ Add size</button>
+        </div>
+      </div>
+      {sizes.length === 0 && <div style={{ fontSize: 12, color: C.gray500 }}>Add the sizes for this order (e.g. S, M, L, XL). Total must equal the Work Order quantity.</div>}
+      {sizes.map((r, i) => (
+        <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 32px", gap: 8, marginBottom: 6 }}>
+          <input style={inp} placeholder="Size" value={r.size} onChange={e => upd(i, "size", e.target.value)} />
+          <input style={inp} type="number" min={0} placeholder="Qty" value={r.qty} onChange={e => upd(i, "qty", e.target.value)} />
+          <button type="button" onClick={() => onChange(sizes.filter((_, j) => j !== i))} style={{ border: "none", background: "none", cursor: "pointer", color: C.red, fontSize: 18 }}>×</button>
+        </div>
+      ))}
+      {sizes.length > 0 && (
+        <div style={{ fontSize: 12, fontWeight: 600, color: ok ? C.green : C.red, marginTop: 6 }}>
+          Total {total} / {target} {ok ? "✓" : "— must match the Work Order quantity"}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function WorkOrdersTab({ show }) {
   const [rows, setRows] = useState([]);
   const [load, setLoad] = useState(true);
@@ -1055,7 +1093,14 @@ function WorkOrdersTab({ show }) {
   const { products } = useProductOptions();
   const finishedProducts = products.filter(p => !p.item_type || p.item_type === "Finished Product" || p.item_type === "Semi-Finished Product");
 
-  const blank = { wo_number: "", plan_id: "", product_id: "", product_name: "", quantity: "", unit: "pcs", bom_id: "", start_date: "", end_date: "", priority: "medium", status: "planned", assigned_team: "", progress: 0, notes: "", resource_ids: [], machine_ids: [] };
+  const blank = { wo_number: "", plan_id: "", product_id: "", product_name: "", quantity: "", unit: "pcs", bom_id: "", start_date: "", end_date: "", priority: "medium", status: "planned", assigned_team: "", progress: 0, notes: "", resource_ids: [], machine_ids: [], routing_id: "", sizes: [] };
+  const [routings, setRoutings] = useState([]);
+  const [opsMaster, setOpsMaster] = useState([]);
+  const [stageWo, setStageWo] = useState(null);
+  useEffect(() => {
+    fetchEngineRoutings().then(d => setRoutings((Array.isArray(d) ? d : []).filter(r => (r.status || "active") === "active"))).catch(() => {});
+    fetchEngineOperations().then(d => setOpsMaster(Array.isArray(d) ? d : [])).catch(() => {});
+  }, []);
   const [form, setForm] = useState(blank);
   const sf = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
@@ -1141,7 +1186,7 @@ function WorkOrdersTab({ show }) {
   const fil = rows.filter(r => (!fStatus || r.status === fStatus) && `${r.wo_number} ${r.product_name} ${r.assigned_team}`.toLowerCase().includes(search.toLowerCase()));
 
 const openAdd = () => { setForm({ ...blank, wo_number: genRef("WO", rows, "wo_number") }); setEdit(null); setModal(true); };
-  const openEdit = r => { setForm({ wo_number: r.wo_number, plan_id: r.plan_id || "", product_id: r.product_id || "", product_name: r.product_name, quantity: r.quantity, unit: r.unit, bom_id: r.bom_id || "", start_date: r.start_date?.slice(0, 10) || "", end_date: r.end_date?.slice(0, 10) || "", priority: r.priority, status: r.status, assigned_team: r.assigned_team || "", progress: r.progress || 0, notes: r.notes || "", resource_ids: r.resource_ids || [], machine_ids: r.machine_ids || [] }); setEdit(r); setModal(true); };
+  const openEdit = r => { setForm({ wo_number: r.wo_number, plan_id: r.plan_id || "", product_id: r.product_id || "", product_name: r.product_name, quantity: r.quantity, unit: r.unit, bom_id: r.bom_id || "", start_date: r.start_date?.slice(0, 10) || "", end_date: r.end_date?.slice(0, 10) || "", priority: r.priority, status: r.status, assigned_team: r.assigned_team || "", progress: r.progress || 0, notes: r.notes || "", resource_ids: r.resource_ids || [], machine_ids: r.machine_ids || [], routing_id: "", sizes: [] }); setEdit(r); setModal(true); };
   const del = async r => {
     if (!confirm(`Delete "${r.wo_number}"?`)) return;
     try { await api(`/work-orders/${r.id}`, { method: "DELETE" }); setRows(p => p.filter(x => x.id !== r.id)); show("Deleted.", "info"); } catch (e) { show(e.message, "error"); }
@@ -1151,8 +1196,28 @@ const openAdd = () => { setForm({ ...blank, wo_number: genRef("WO", rows, "wo_nu
     if (!form.quantity) { show("Quantity is required.", "error"); return; }
     setSaving(true);
     try {
-      if (edit) { const d = await api(`/work-orders/${edit.id}`, { method: "PUT", body: JSON.stringify(form) }); setRows(p => p.map(x => x.id === edit.id ? d : x)); show("Updated."); }
-      else { const d = await api("/work-orders", { method: "POST", body: JSON.stringify(form) }); setRows(p => [d, ...p]); show("Work order created."); }
+      const sizesPayload = (form.sizes || []).filter(z => String(z.size).trim() && parseFloat(z.qty) > 0).map(z => ({ size: String(z.size).trim(), qty: parseFloat(z.qty) }));
+      if (form.routing_id && routingTracksSizes) {
+        const tot = sizesPayload.reduce((a, z) => a + z.qty, 0);
+        if (!sizesPayload.length) { show("This routing has size-wise stages — enter the size-wise quantities.", "error"); setSaving(false); return; }
+        if (Math.abs(tot - parseFloat(form.quantity)) > 0.001) { show(`Size-wise total (${tot}) must equal the quantity (${form.quantity}).`, "error"); setSaving(false); return; }
+      }
+      if (edit) {
+        let d = await api(`/work-orders/${edit.id}`, { method: "PUT", body: JSON.stringify(form) });
+        if (form.routing_id && edit.flow_mode !== "routed") {
+          d = await attachWoRouting(edit.id, { routing_id: Number(form.routing_id), sizes: sizesPayload });
+          show("Updated — routing attached. Issue materials to start.");
+          setStageWo(edit.id);
+        } else show("Updated.");
+        setRows(p => p.map(x => x.id === edit.id ? { ...x, ...d } : x));
+      } else if (form.routing_id) {
+        const d = await createRoutedWorkOrder({ ...form, status: "planned", progress: 0, routing_id: Number(form.routing_id), sizes: sizesPayload });
+        setRows(p => [d, ...p]);
+        show("Routed work order created. Issue materials to start.");
+        setStageWo(d.id);
+      } else {
+        const d = await api("/work-orders", { method: "POST", body: JSON.stringify(form) }); setRows(p => [d, ...p]); show("Work order created.");
+      }
       setModal(false);
     } catch (e) { show(e.message, "error"); } finally { setSaving(false); }
   };
@@ -1169,6 +1234,12 @@ const openAdd = () => { setForm({ ...blank, wo_number: genRef("WO", rows, "wo_nu
     );
   };
 
+  const opsById = Object.fromEntries(opsMaster.map(o => [o.id, o]));
+  const selRouting = routings.find(r => String(r.id) === String(form.routing_id));
+  const routingTracksSizes = !!selRouting?.steps?.some(st => opsById[st.operation_id]?.track_sizes);
+  const canPickRouting = !edit || (edit.flow_mode !== "routed" && edit.status === "planned");
+  const isRoutedEdit = !!edit && edit.flow_mode === "routed";
+
   const COLS = [
     { k: "wo_number",     l: "WO Number",  render: v => <Code v={v} /> },
     { k: "product_name",  l: "Product",    render: v => <span style={{ fontWeight: 600, color: C.gray900 }}>{v}</span> },
@@ -1179,6 +1250,9 @@ const openAdd = () => { setForm({ ...blank, wo_number: genRef("WO", rows, "wo_nu
     { k: "progress",      l: "Progress",   render: v => <Bar pct={v || 0} /> },
     { k: "priority",      l: "Priority",   render: v => <Badge value={v} /> },
     { k: "status",        l: "Status",     render: v => <Badge value={v} /> },
+    { k: "flow_mode",     l: "Flow",       render: (v, r) => v === "routed"
+        ? <button onClick={() => setStageWo(r.id)} style={{ padding: "4px 12px", borderRadius: 6, border: `1px solid ${C.greenBorder}`, background: C.greenLight, color: C.green, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: font }}>Stages</button>
+        : <span style={{ fontSize: 11.5, color: C.gray500 }}>Standard</span> },
   ];
 
   return (
@@ -1253,16 +1327,32 @@ const openAdd = () => { setForm({ ...blank, wo_number: genRef("WO", rows, "wo_nu
             <Fld label="Start Date"><input type="date" style={inp} value={form.start_date} onChange={e => sf("start_date", e.target.value)} disabled={!!form.plan_id} /></Fld>
             <Fld label="End Date"><input type="date" style={inp} value={form.end_date} onChange={e => sf("end_date", e.target.value)} disabled={!!form.plan_id} /></Fld>
             <Fld label="Priority"><select style={sel} value={form.priority} onChange={e => sf("priority", e.target.value)}>{["low", "medium", "high"].map(s => <option key={s}>{s}</option>)}</select></Fld>
-            <Fld label="Status"><select style={sel} value={form.status} onChange={e => sf("status", e.target.value)}>{["planned", "in_progress", "completed", "on_hold"].map(s => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select></Fld>
+            <Fld label="Status"><select style={sel} disabled={!!form.routing_id || isRoutedEdit} value={form.status} onChange={e => sf("status", e.target.value)}>{["planned", "in_progress", "completed", "on_hold"].map(s => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select></Fld>
             <Fld label="Assigned Team"><input style={inp} value={form.assigned_team} onChange={e => sf("assigned_team", e.target.value)} placeholder="Team Alpha" disabled={!!form.plan_id} /></Fld>
-            <Fld label="Progress (%)"><input type="number" style={inp} value={form.progress} onChange={e => sf("progress", Math.min(100, Math.max(0, +e.target.value)))} min={0} max={100} /></Fld>
+            <Fld label="Progress (%)"><input type="number" style={inp} disabled={!!form.routing_id || isRoutedEdit} value={form.progress} onChange={e => sf("progress", Math.min(100, Math.max(0, +e.target.value)))} min={0} max={100} /></Fld>
             <Fld label="Assigned Resources" span>
               <MultiSelect options={resources} value={form.resource_ids} onChange={ids => sf("resource_ids", ids)} placeholder="Inherited from plan or select manually…" />
             </Fld>
             <Fld label="Assigned Machines" span>
               <MultiSelect options={machines} value={form.machine_ids} onChange={ids => sf("machine_ids", ids)} placeholder="Inherited from plan or select manually…" />
             </Fld>
-<Fld label="Notes" span><textarea style={ta} value={form.notes} onChange={e => sf("notes", e.target.value)} /></Fld>
+{canPickRouting && (
+              <Fld label="Routing (stage-wise production)" span>
+                <select style={sel} value={form.routing_id} onChange={e => setForm(f => ({ ...f, routing_id: e.target.value, sizes: [] }))}>
+                  <option value="">No routing — standard Start / Finish flow</option>
+                  {routings.map(r => <option key={r.id} value={r.id}>{r.name}{r.is_default ? " (default)" : ""} — {(r.steps || []).map(st => st.op_name).join(" → ")}</option>)}
+                </select>
+                <div style={{ fontSize: 11, color: C.gray500, marginTop: 3 }}>
+                  With a routing, the Work Order runs stage by stage (WIP, QC, rework) and finished goods are posted when every stage is done.
+                </div>
+              </Fld>
+            )}
+            {canPickRouting && form.routing_id && routingTracksSizes && (
+              <div style={{ gridColumn: "span 2" }}>
+                <SizeSplit sizes={form.sizes || []} onChange={z => sf("sizes", z)} quantity={form.quantity} />
+              </div>
+            )}
+            <Fld label="Notes" span><textarea style={ta} value={form.notes} onChange={e => sf("notes", e.target.value)} /></Fld>
           </G2>
 
           {form.bom_id && form.quantity > 0 && (
@@ -1296,6 +1386,12 @@ const openAdd = () => { setForm({ ...blank, wo_number: genRef("WO", rows, "wo_nu
           <MFoot onClose={() => setModal(false)} onSave={save} saving={saving} label={edit ? "Save Changes" : "Create Work Order"} />
         </Modal>
       )}
+
+      {stageWo && (
+        <RoutedWorkOrderModal woId={stageWo} show={show}
+          onClose={() => setStageWo(null)}
+          onChanged={d => setRows(p => p.map(x => x.id === d.id ? { ...x, status: d.status, progress: d.progress, rm_issued_at: d.rm_issued_at, fg_posted_at: d.fg_posted_at, fg_posted_qty: d.fg_posted_qty, actual_cost: d.actual_cost, flow_mode: d.flow_mode, routing_id: d.routing_id } : x))} />
+      )}
     </PageShell>
   );
 }
@@ -1315,6 +1411,7 @@ function ProductionTab({ show }) {
   const [hidden, setHidden] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [stageWo, setStageWo] = useState(null);
   const toggleRow = id => setSelectedIds(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
   const toggleAll = (checked) => setSelectedIds(checked ? fil.map(r => r.id) : []);
   const bulkDelete = async () => {
@@ -1465,6 +1562,9 @@ const COLS = [
     { k: "scrap_qty",   l: "Scrap Qty", render: v => v > 0 ? <span style={{ fontWeight: 700, color: C.red }}>{v}</span> : <span style={{ color: C.gray300 }}>—</span> },
     { k: "total_cost",  l: "Total Cost", render: v => v ? <span style={{ fontWeight: 700, color: C.amber }}>₹{Number(v).toLocaleString("en-IN")}</span> : "—" },
     { k: "recipe_used", l: "BOM / Recipe", render: v => <Code v={v} /> },
+    { k: "wo_id",       l: "Source",   render: (v) => workOrders.find(w => w.id === v)?.flow_mode === "routed"
+        ? <span style={{ fontSize: 11.5, fontWeight: 700, color: C.green, background: C.greenLight, border: `1px solid ${C.greenBorder}`, borderRadius: 20, padding: "2px 10px", whiteSpace: "nowrap" }}>Stage-wise</span>
+        : <span style={{ fontSize: 11.5, color: C.gray500 }}>Manual / Standard</span> },
   ];
 
   const activeWOs = workOrders.filter(w => w.status === "planned" || w.status === "in_progress");
@@ -1492,7 +1592,11 @@ const COLS = [
                 <button onClick={() => checkShortage(w.id)} disabled={startingId === w.id} style={{ padding: "6px 14px", borderRadius: 6, border: `1px solid ${C.blueBd}`, background: C.blueBg, color: C.blue, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: font }}>
                   {startingId === w.id ? "Checking…" : "Check Shortage → PO"}
                 </button>
-              {w.status === "planned" ? (
+              {w.flow_mode === "routed" ? (
+                <button onClick={() => setStageWo(w.id)} style={{ padding: "6px 14px", borderRadius: 6, border: "none", background: C.green, color: C.white, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: font }}>
+                  Open Stages
+                </button>
+              ) : w.status === "planned" ? (
                   <button onClick={() => startRun(w.id)} disabled={startingId === w.id} style={{ padding: "6px 14px", borderRadius: 6, border: "none", background: C.green, color: C.white, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: font }}>
                     {startingId === w.id ? "Starting…" : "Start Production"}
                   </button>
@@ -1545,7 +1649,7 @@ const COLS = [
             <Fld label="Linked Work Order">
               <select style={sel} value={form.wo_id} onChange={e => sf("wo_id", e.target.value)} disabled={!form.product_id}>
                 <option value="">No linked WO (manual entry)</option>
-                {workOrders.filter(w => String(w.product_id) === String(form.product_id) && w.status !== "completed").map(w => <option key={w.id} value={w.id}>{w.wo_number}</option>)}
+                {workOrders.filter(w => String(w.product_id) === String(form.product_id) && w.status !== "completed" && w.flow_mode !== "routed").map(w => <option key={w.id} value={w.id}>{w.wo_number}</option>)}
               </select>
             </Fld>  
             <Fld label="Good Quantity Produced" req><input type="number" style={inp} value={form.quantity} onChange={e => sf("quantity", e.target.value)} min={0} /></Fld>
@@ -1627,6 +1731,11 @@ const COLS = [
           </div>
           <MFoot onClose={() => setFinishModalWO(null)} onSave={confirmFinish} saving={confirmingFinish} label="Confirm & Complete Production" />
         </Modal>
+      )}
+      {stageWo && (
+        <RoutedWorkOrderModal woId={stageWo} show={show}
+          onClose={() => { setStageWo(null); api("/work-orders").then(setWorkOrders).catch(() => {}); api("/production").then(setRows).catch(() => {}); }}
+          onChanged={() => {}} />
       )}
     </PageShell>
   );
@@ -2579,6 +2688,7 @@ const [variance, setVariance] = useState(null);
           </div>
         </>
       )}
+      <EngineReports from={from} to={to} show={show} />
     </PageShell>
   );
 }
@@ -2860,10 +2970,11 @@ const fil = merged.filter(e => {
 // ══════════════════════════════════════════════════════════════════════════════
 // MAIN — reads ?tab= from URL, renders matching tab (NO top nav bar)
 // ══════════════════════════════════════════════════════════════════════════════
-const VALID_TABS = new Set(["planning", "bom", "workorders", "production", "resources", "machines", "qc", "maintenance", "reports", "schedule"]);
+const VALID_TABS = new Set(["planning", "bom", "routing", "workorders", "production", "resources", "machines", "qc", "maintenance", "reports", "schedule", "wipboard", "joborders"]);
 
 export default function Manufacturing() {
   const [searchParams] = useSearchParams();
+  const { activeIndustry } = useIndustry();
   const { show, el: toastEl } = useToast();
 
   let tab = searchParams.get("tab") || "planning";
@@ -2874,6 +2985,9 @@ export default function Manufacturing() {
       {toastEl}
       {tab === "planning"    && <PlanningTab    show={show} />}
       {tab === "bom"         && <BOMTab         show={show} />}
+      {tab === "routing"     && activeIndustry?.industry_type === "printing_packaging" && <OperationsRoutingTab show={show} />}
+      {tab === "joborders"   && activeIndustry?.industry_type === "printing_packaging" && <JobOrdersTab show={show} />}
+      {tab === "wipboard"    && activeIndustry?.industry_type === "printing_packaging" && <WipBoardTab show={show} />}
       {tab === "workorders"  && <WorkOrdersTab  show={show} />}
       {tab === "production"  && <ProductionTab  show={show} />}
       {tab === "resources"   && <ResourcesTab   show={show} />}
@@ -2885,4 +2999,3 @@ export default function Manufacturing() {
     </>
   );
 }
-

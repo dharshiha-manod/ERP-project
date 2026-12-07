@@ -142,3 +142,79 @@ export const deleteSchedule = (id) => request(`${MFG}/schedule/${id}`, { method:
 // REPORTS
 // ══════════════════════════════════════════════════════════════════════════════
 export const fetchReportsSummary = (from, to) => request(`${MFG}/reports/summary?from=${from}&to=${to}`);
+
+// ══════════════════════════════════════════════════════════════════════════════
+// MANUFACTURING ENGINE — operations, routings, reasons, templates
+// ══════════════════════════════════════════════════════════════════════════════
+const ENG = `${MFG}/engine`;
+const post = (url, data = {}) => request(url, { method: "POST", body: JSON.stringify(data) });
+const put  = (url, data = {}) => request(url, { method: "PUT",  body: JSON.stringify(data) });
+const del  = (url)            => request(url, { method: "DELETE" });
+
+export const fetchEngineSettings   = () => request(`${ENG}/settings`);
+export const fetchEngineTemplates  = () => request(`${ENG}/templates`);
+export const applyEngineTemplate   = (code) => post(`${ENG}/templates/${code}/apply`);
+
+export const fetchEngineOperations = () => request(`${ENG}/operations`);
+export const createEngineOperation = (data) => post(`${ENG}/operations`, data);
+export const updateEngineOperation = (id, data) => put(`${ENG}/operations/${id}`, data);
+export const deleteEngineOperation = (id) => del(`${ENG}/operations/${id}`);
+
+export const fetchRejectReasons    = () => request(`${ENG}/reject-reasons`);
+export const createRejectReason    = (data) => post(`${ENG}/reject-reasons`, data);
+export const deleteRejectReason    = (id) => del(`${ENG}/reject-reasons/${id}`);
+
+export const fetchEngineRoutings   = () => request(`${ENG}/routings`);
+export const fetchEngineRouting    = (id) => request(`${ENG}/routings/${id}`);
+export const createEngineRouting   = (data) => post(`${ENG}/routings`, data);
+export const updateEngineRouting   = (id, data) => put(`${ENG}/routings/${id}`, data);
+export const deleteEngineRouting   = (id) => del(`${ENG}/routings/${id}`);
+
+// ══════════════════════════════════════════════════════════════════════════════
+// MANUFACTURING ENGINE — routed work orders, stages, WIP, QC, FG, reports
+// ══════════════════════════════════════════════════════════════════════════════
+export const createRoutedWorkOrder = (data) => post(`${ENG}/work-orders`, data);
+export const fetchRoutedWorkOrder  = (id) => request(`${ENG}/work-orders/${id}`);
+export const attachWoRouting       = (id, data) => post(`${ENG}/work-orders/${id}/attach-routing`, data);
+export const issueWoMaterials      = (id, data = {}) => post(`${ENG}/work-orders/${id}/issue-materials`, data);
+export const returnWoMaterial      = (id, data) => post(`${ENG}/work-orders/${id}/return-material`, data);
+export const postWoFinishedGoods   = (id) => post(`${ENG}/work-orders/${id}/post-fg`);
+export const fetchWoAudit          = (id) => request(`${ENG}/work-orders/${id}/audit`);
+export const fetchWoLedger         = (id) => request(`${ENG}/work-orders/${id}/ledger`);
+
+export const startWoStage          = (opId, data = {}) => post(`${ENG}/wo-operations/${opId}/start`, data);
+export const updateWoStage         = (opId, data) => post(`${ENG}/wo-operations/${opId}/update`, data);
+export const recordStageQC         = (opId, data) => post(`${ENG}/wo-operations/${opId}/qc`, data);
+export const fetchStageLogs        = (opId) => request(`${ENG}/wo-operations/${opId}/logs`);
+
+export const fetchWipBoard         = () => request(`${ENG}/wip-board`);
+export const fetchEngineReports    = (from = "", to = "") =>
+  request(`${ENG}/reports?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+
+// ══════════════════════════════════════════════════════════════════════════════
+// JOB ORDERS + DESIGN APPROVAL (Printing & Packaging)
+// ══════════════════════════════════════════════════════════════════════════════
+const JOBS = `${MFG}/jobs`;
+export const fetchJobs          = () => request(JOBS);
+export const fetchJob           = (id) => request(`${JOBS}/${id}`);
+export const planJob            = (data) => post(`${JOBS}/plan`, data);
+export const createJob          = (data) => post(JOBS, data);
+export const updateJob          = (id, data) => put(`${JOBS}/${id}`, data);
+export const cancelJob          = (id, data = {}) => post(`${JOBS}/${id}/cancel`, data);
+export const sendJobForApproval = (id) => post(`${JOBS}/${id}/send`);
+export const decideJobDesign    = (id, data) => post(`${JOBS}/${id}/decision`, data);
+export const releaseJob         = (id, data = {}) => post(`${JOBS}/${id}/release`, data);
+
+// multipart upload — must NOT send the JSON Content-Type header
+export const addJobDesign = async (id, { file, notes }) => {
+  const fd = new FormData();
+  if (file)  fd.append("file", file);
+  if (notes) fd.append("notes", notes);
+  const h = headers(); delete h["Content-Type"];
+  const res = await fetch(`${JOBS}/${id}/designs`, { method: "POST", headers: h, body: fd });
+  let body; try { body = await res.json(); } catch { body = {}; }
+  if (!res.ok) throw new Error(body?.message || body?.error || `Upload failed (${res.status})`);
+  return body;
+};
+// stored as "/uploads/job-designs/…" → absolute URL on the backend origin
+export const jobFileUrl = (u) => (u ? `${BASE.replace(/\/api$/, "")}${u}` : null);

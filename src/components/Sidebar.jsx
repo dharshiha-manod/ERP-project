@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { hasFeature, FEATURES, getPlanLabel } from "../planAccess";
 import { usePermissions } from "../context/PermissionsContext";
+import { useIndustry } from "../context/IndustryContext";
 import { FEATURE_PERM_MAP } from "../featurePermissionMap";
 
 const navItems = [
@@ -62,8 +63,11 @@ const navItems = [
     children: [
       { label: "Production Planning",     path: "/manufacturing?tab=planning" },
       { label: "Bill of Materials (BOM)", path: "/manufacturing?tab=bom" },
+      { label: "Job Orders",              path: "/manufacturing?tab=joborders", industryTypes: ["printing_packaging"] },
+      { label: "Operations & Routing",    path: "/manufacturing?tab=routing", industryTypes: ["printing_packaging"] },
       { label: "Work Orders",             path: "/manufacturing?tab=workorders" },
       { label: "Production",              path: "/manufacturing?tab=production" },
+      { label: "WIP Board",               path: "/manufacturing?tab=wipboard", industryTypes: ["printing_packaging"] },
       { label: "Resources",               path: "/manufacturing?tab=resources" },
       { label: "Machines",                path: "/manufacturing?tab=machines" },
       { label: "Schedule",                path: "/manufacturing?tab=schedule" },
@@ -235,6 +239,7 @@ export default function Sidebar() {
 
   const { hasPermission, loaded, isAdmin, userName, userRole, userAvatar } = usePermissions();
   const planLabel = getPlanLabel();
+  const { activeIndustry } = useIndustry();
 const visibleItems = navItems.filter(it => {
     if (!it.feature) return true; // items with no feature flag always show
     if (!loaded) return false;
@@ -312,6 +317,7 @@ console.log("SIDEBAR DEBUG:", { loaded, isAdmin, userRole, permissions: usePermi
               {item.children && open && (
                 <div className="sidebar-submenu">
                   {item.children
+                    .filter(c => !c.industryTypes || c.industryTypes.includes(activeIndustry?.industry_type))
                     .filter(c => !q || c.label.toLowerCase().includes(q))
                     .map(child => {
                       const ca = childMatches(child, location.pathname, location.search);

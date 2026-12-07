@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import * as XLSX from "xlsx";
 // NEW
 import { productsAPI, brandsAPI, unitsAPI, categoriesAPI, variationsAPI } from "../api/productAPI";
+import PackSpecFields from "../components/PackSpecFields";
+import { fmtPackQty } from "../lib/packQty";
 // NEW
 import { getLocations, getBusinessSettings } from "../api/settingsAPI";
 import { getGeneralSettings } from "../api/settingsAPI"; // General Settings module
@@ -640,6 +642,15 @@ exc_tax_sell:           form.excTaxSell || 0,
             ))}
           </div>
         )}
+
+        <PackSpecFields
+          values={customFieldValues}
+          setValues={setCustomFieldValues}
+          brand={form.brand}
+          onName={(n) => set("name", n)}
+          onOpeningStock={(sheets) => set("openingStock", String(sheets))}
+          onRatePerSheet={(r) => set("excTax", String(r))}
+        />
 
         <div style={f.row3}>
           {/* Unit - searchable */}
@@ -1307,7 +1318,7 @@ const stockColor = (qty, alertQty) => {
 {cols.stock    && (
                       <td style={p.td}>
                         <span style={{background:sc.bg,color:sc.color,borderRadius:20,padding:"3px 12px",fontSize:12,fontWeight:600}}>
-                          {prod.current_stock??0}{sc.label ? ` · ${sc.label}` : ""}
+                          {fmtPackQty(prod.current_stock??0, prod.custom_fields)}{sc.label ? ` · ${sc.label}` : ""}
                         </span>
                       </td>
                     )}                    {cols.type     && <td style={p.td}><span style={{background:"#ede9fe",color:"#6d28d9",borderRadius:20,padding:"2px 10px",fontSize:12}}>{prod.product_type}</span></td>}

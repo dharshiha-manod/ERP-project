@@ -5,6 +5,7 @@
 import { useState, useEffect, useCallback, useRef, Fragment } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import * as settingsAPI from "../api/settingsAPI";
+import PackQtyHelper from "../components/PackQtyHelper";
 
 const BASE_URL = import.meta.env.VITE_API_URL ? `${import.meta.env.VITE_API_URL}/api` : "http://localhost:5000/api";
 const authHeaders = () => ({
@@ -193,7 +194,7 @@ function PurchaseForm({ onSubmit, onCancel, editData = null }) {
         arr[idx] = { ...arr[idx], qty: String(num(arr[idx].qty) + 1) };
         return arr;
       }
-      return [...prev, { key: newKey(), id: p.id || null, name: p.name, sku: p.sku || "", qty: "1", unitCost: String(cost), discPct: "0", marginPct: "0", isCapital: false, assetCategory: "", usefulLife: "5" }];
+      return [...prev, { key: newKey(), id: p.id || null, cf: p.custom_fields || null, name: p.name, sku: p.sku || "", qty: "1", unitCost: String(cost), discPct: "0", marginPct: "0", isCapital: false, assetCategory: "", usefulLife: "5" }];
     });
     // Auto-pick the product's default supplier if none chosen yet
     if (!selSup && p.default_supplier_id) {
@@ -392,6 +393,7 @@ function PurchaseForm({ onSubmit, onCancel, editData = null }) {
                       <td style={{ ...TD, minWidth: 180 }}>
                         <div style={{ fontWeight: 600 }}>{it.name}</div>
                         <div style={{ fontSize: 11, color: "#9ca3af" }}>{it.sku || ""}{!it.id && <span style={{ color: "#d97706", fontWeight: 600 }}>{it.sku ? " · " : ""}Manual item – no stock update</span>}</div>
+                        <PackQtyHelper cf={it.cf} qty={it.qty} onQty={(v) => updItem(it.key, "qty", String(v))} unitCost={it.unitCost} onUnitCost={(v) => updItem(it.key, "unitCost", String(v))} />
                       </td>
                       <td style={TD}><input type="number" min="0" step="any" value={it.qty} onChange={(e) => updItem(it.key, "qty", e.target.value)} style={{ ...cellInp, width: 72, ...(num(it.qty) <= 0 ? errBorder : {}) }} /></td>
                       <td style={TD}><input type="number" min="0" step="any" value={it.unitCost} onChange={(e) => updItem(it.key, "unitCost", e.target.value)} style={{ ...cellInp, width: 96 }} /></td>

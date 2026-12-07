@@ -13,7 +13,11 @@ const INDUSTRY_TYPE_OPTIONS = [
   ["electronics_manufacturing",             "Electronics Manufacturing"],
   ["food_manufacturing",                    "Food Manufacturing"],
   ["garments_manufacturing",                "Garments Manufacturing"],
-  ["engineering_components_manufacturing",  "Engineering Components Manufacturing"],
+    ["engineering_components_manufacturing",  "Engineering Components Manufacturing"],
+  ["printing_packaging",                    "Printing & Packaging"],
+  ["corrugated_packaging",                  "Corrugated Packaging"],
+
+  ["printing_packaging",                    "Printing & Packaging"],
 ];
 function useOutsideClick(ref, cb) {
   useEffect(() => {
