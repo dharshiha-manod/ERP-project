@@ -2972,13 +2972,18 @@ const fil = merged.filter(e => {
 // ══════════════════════════════════════════════════════════════════════════════
 const VALID_TABS = new Set(["planning", "bom", "routing", "workorders", "production", "resources", "machines", "qc", "maintenance", "reports", "schedule", "wipboard", "joborders"]);
 
+const PRINTING_HIDDEN_TABS = new Set(["planning", "bom", "production", "resources", "schedule", "maintenance"]);
+
 export default function Manufacturing() {
   const [searchParams] = useSearchParams();
   const { activeIndustry } = useIndustry();
   const { show, el: toastEl } = useToast();
 
-  let tab = searchParams.get("tab") || "planning";
-  if (!VALID_TABS.has(tab)) tab = "planning";
+  const isPrinting = activeIndustry?.industry_type === "printing_packaging";
+  let tab = searchParams.get("tab") || (isPrinting ? "joborders" : "planning");
+  if (!VALID_TABS.has(tab)) tab = isPrinting ? "joborders" : "planning";
+  // Printing & Packaging runs on Job Orders → Work Orders → WIP Board; these general screens are not used there
+  if (isPrinting && PRINTING_HIDDEN_TABS.has(tab)) tab = "joborders";
 
   return (
     <>

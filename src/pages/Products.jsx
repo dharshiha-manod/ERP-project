@@ -4,7 +4,11 @@ import * as XLSX from "xlsx";
 // NEW
 import { productsAPI, brandsAPI, unitsAPI, categoriesAPI, variationsAPI } from "../api/productAPI";
 import PackSpecFields from "../components/PackSpecFields";
-import { fmtPackQty } from "../lib/packQty";
+import PaperImportModal from "../components/PaperImportModal";
+import CartonSpecFields from "../components/CartonSpecFields";
+import { SEGMENTS } from "../lib/cartonSpec";
+import { useIndustry } from "../context/IndustryContext";
+import { fmtPackQtyKg } from "../lib/packQty";
 // NEW
 import { getLocations, getBusinessSettings } from "../api/settingsAPI";
 import { getGeneralSettings } from "../api/settingsAPI"; // General Settings module
@@ -651,6 +655,7 @@ exc_tax_sell:           form.excTaxSell || 0,
           onOpeningStock={(sheets) => set("openingStock", String(sheets))}
           onRatePerSheet={(r) => set("excTax", String(r))}
         />
+        <CartonSpecFields values={customFieldValues} setValues={setCustomFieldValues} />
 
         <div style={f.row3}>
           {/* Unit - searchable */}
@@ -1006,6 +1011,9 @@ export function AddProductPage() {
 // ═══════════════════════════════════════════════════════════
 export default function ListProducts() {
   const navigate = useNavigate();
+  const { activeIndustry } = useIndustry();
+  const [showPaperImport, setShowPaperImport] = useState(false);
+  const [segFilter, setSegFilter] = useState("");
   const [products,    setProducts]    = useState([]);
   const [total,       setTotal]       = useState(0);
   const [loading,     setLoading]     = useState(false);
@@ -1172,6 +1180,9 @@ const stockColor = (qty, alertQty) => {
     { label:"OUT OF STOCK", value: outOfStockCount, sub:"unavailable", color:"#b91c1c" },
   ];
 
+  // Printing & Packaging: filter the loaded rows by carton segment
+  const shownProducts = segFilter ? products.filter(x => x.custom_fields?.segment === segFilter) : products;
+
   return (
     <div style={p.page}>
       {/* Header */}
@@ -1181,9 +1192,19 @@ const stockColor = (qty, alertQty) => {
           <div style={p.breadcrumb}>Home / Products / List</div>
         </div>
         <div style={{ display:"flex", gap:10 }}>
+          {activeIndustry?.industry_type === "printing_packaging" && (
+            <select value={segFilter} onChange={e => setSegFilter(e.target.value)} style={{ ...p.bulkOutline, padding:"7px 10px" }} title="Filter by carton segment">
+              <option value="">All segments</option>{SEGMENTS.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+          )}
+          {activeIndustry?.industry_type === "printing_packaging" && (
+            <button onClick={() => setShowPaperImport(true)} style={p.bulkOutline}>⬆ Import Paper Stock (Tally Excel)</button>
+          )}
           <button onClick={() => navigate("/products/create")} style={p.btnAdd}>＋ Add Product</button>
         </div>
       </div>
+
+      {showPaperImport && <PaperImportModal onClose={() => setShowPaperImport(false)} onDone={() => load()} />}
 
       {/* Stat cards */}
       <div style={p.statGrid}>
@@ -1299,10 +1320,10 @@ const stockColor = (qty, alertQty) => {
                   Loading products...
                 </div>
               </td></tr>
-            ) : products.length === 0 ? (
+            ) : shownProducts.length === 0 ? (
               <tr><td colSpan={15} style={p.noData}>No data available in table</td></tr>
             ) : (
-              products.map((prod, i) => {
+              shownProducts.map((prod, i) => {
                 const sc = stockColor(prod.current_stock ?? 0, prod.alert_qty);
                 const isSelected = selected.includes(prod.id);
                 return (
@@ -1311,14 +1332,14 @@ const stockColor = (qty, alertQty) => {
                     onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background="#f9fafb"; }}
                       onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background=i%2===0?"#fff":"#fafafa"; }}>
                     <td style={p.td}><input type="checkbox" checked={isSelected} onChange={()=>toggleSelect(prod.id)} style={{ accentColor:"#2d7a3a" }}/></td>
-                    {cols.product  && <td style={{...p.td,fontWeight:600,maxWidth:200}}>{prod.name}</td>}
+                    {cols.product  && <td style={{...p.td,fontWeight:600,maxWidth:200}}>{prod.name}{prod.custom_fields?.segment && <div style={{fontSize:11,fontWeight:500,color:"#64748b"}}>{prod.custom_fields.segment}{prod.custom_fields.box_style ? ` · ${prod.custom_fields.box_style}` : ""}</div>}</td>}
                     {cols.location && <td style={{...p.td,color:"#6b7280",fontSize:12}}>{prod.business_location}</td>}
                     {cols.purchase && <td style={p.td}>{prod.exc_tax>0?`₹${Number(prod.exc_tax).toLocaleString("en-IN")}`:"—"}</td>}
                     {cols.selling  && <td style={{...p.td,fontWeight:700,color:"#2d7a3a"}}>{prod.exc_tax_sell>0?`₹${Number(prod.exc_tax_sell).toLocaleString("en-IN")}`:"—"}</td>}
 {cols.stock    && (
                       <td style={p.td}>
                         <span style={{background:sc.bg,color:sc.color,borderRadius:20,padding:"3px 12px",fontSize:12,fontWeight:600}}>
-                          {fmtPackQty(prod.current_stock??0, prod.custom_fields)}{sc.label ? ` · ${sc.label}` : ""}
+                          {fmtPackQtyKg(prod.current_stock??0, prod.custom_fields)}{sc.label ? ` · ${sc.label}` : ""}
                         </span>
                       </td>
                     )}                    {cols.type     && <td style={p.td}><span style={{background:"#ede9fe",color:"#6d28d9",borderRadius:20,padding:"2px 10px",fontSize:12}}>{prod.product_type}</span></td>}

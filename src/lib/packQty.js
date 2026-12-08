@@ -38,6 +38,14 @@ export const fmtPackQty = (sheets, cf) => {
   return (total < 0 ? "(-)" : "") + parts.join(" ");
 };
 
+// "10 Grs 94 Sheet · 288.4 Kg"  (all three units at once)
+export const fmtPackQtyKg = (sheets, cf) => {
+  const spec = getPackSpec(cf);
+  const base = fmtPackQty(sheets, cf);
+  if (!spec || !(spec.kg > 0)) return base;
+  return `${base} · ${sheetsToKg(sheets, spec)} Kg`;
+};
+
 // Tally-style product name: "58.5 x 91.0 Cm - 350Gsm - Brand - 18.6 Kgs"
 export const buildPaperName = (cf, brand) => {
   const f1 = (x) => num(x).toFixed(1);

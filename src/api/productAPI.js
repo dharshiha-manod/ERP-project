@@ -1,4 +1,4 @@
-  /**
+/**
    * ====================================================
    * PRODUCT API — src/api/productAPI.js
    * Fixed: uses "manod_token" (matches rest of ERP)
@@ -72,6 +72,7 @@ const authHeaders = () => {
     updateStatus: (id, s)  => fetch(`${BASE_URL}/products/${id}/status`,{ method:'PATCH',        headers: authHeaders(), body: JSON.stringify({ status: s }) }).then(handleResponse),
     updateStock:  (id, d)  => fetch(`${BASE_URL}/products/${id}/stock`, { method:'PATCH',        headers: authHeaders(), body: JSON.stringify(d) }).then(handleResponse),
     getStockByLocation: (id) => fetch(`${BASE_URL}/products/${id}/stock-by-location`, { headers: authHeaders() }).then(handleResponse),
+    importRows:   (rows)   => fetch(`${BASE_URL}/products/import`,      { method:'POST',         headers: authHeaders(), body: JSON.stringify({ rows }) }).then(handleResponse),
   };
 
   export const warrantiesAPI = {

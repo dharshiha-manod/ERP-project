@@ -204,6 +204,11 @@ export const cancelJob          = (id, data = {}) => post(`${JOBS}/${id}/cancel`
 export const sendJobForApproval = (id) => post(`${JOBS}/${id}/send`);
 export const decideJobDesign    = (id, data) => post(`${JOBS}/${id}/decision`, data);
 export const releaseJob         = (id, data = {}) => post(`${JOBS}/${id}/release`, data);
+// stage time + wastage plan
+export const fetchOpPlanDefaults = () => request(`${ENG}/op-plan-defaults`);
+export const saveOpPlanDefaults  = (rows) => put(`${ENG}/op-plan-defaults`, { rows });
+export const fetchWoPlan         = (woId) => request(`${ENG}/work-orders/${woId}/plan`);
+export const rebuildWoPlan       = (woId) => post(`${ENG}/work-orders/${woId}/plan/rebuild`);
 
 // multipart upload — must NOT send the JSON Content-Type header
 export const addJobDesign = async (id, { file, notes }) => {

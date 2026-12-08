@@ -12,6 +12,9 @@ import {
   fetchProductsList, fetchEngineRoutings,
 } from "../api/manufacturingAPI";
 import { getCustomersOnly } from "../api/contactsAPI";
+import { fmtPackQtyKg } from "../lib/packQty";
+import { fetchWoPlan, rebuildWoPlan, fetchOpPlanDefaults, saveOpPlanDefaults } from "../api/manufacturingAPI";
+import { isPaperProduct, boxSizeLabel } from "../lib/cartonSpec";
 
 const C = {
   green: "#1a5c38", greenLight: "#e8f4ee", greenBorder: "#b6d9c5", white: "#fff",
@@ -75,11 +78,11 @@ function PlanCard({ plan }) {
   return (
     <div style={{ ...card, background: C.gray50, marginBottom: 0 }}>
       <div style={{ fontSize: 12, fontWeight: 700, color: C.gray500, textTransform: "uppercase", letterSpacing: ".04em", marginBottom: 6 }}>Material plan</div>
-      <Row k="Sheets for boxes (qty ÷ ups)" v={fmt(plan.sheets_net)} />
+      {plan.sheet_type === "half" && <Row k="Half sheets to print (incl. wastage)" v={fmt(plan.printed_sheets)} />}
+      <Row k={plan.sheet_type === "half" ? "Full sheets for boxes (cut into halves)" : "Sheets for boxes (qty ÷ ups)"} v={fmt(plan.sheets_net)} />
       <Row k="+ Wastage / make-ready sheets" v={fmt(plan.wastage_sheets)} />
-      <Row k="Sheets to issue" v={fmt(plan.sheets_gross)} bold />
-      {plan.packs != null && <Row k="= Packs" v={fmt(plan.packs)} />}
-      {plan.bundle_label && <Row k="= Bundles" v={plan.bundle_label} bold />}
+      <Row k="Sheets to issue" v={`${fmt(plan.sheets_gross)} sheets`} />
+      {plan.bundle_label && <Row k={`= ${plan.pack_label || "Packs"} + Sheet`} v={plan.bundle_label} bold />}
       {plan.kg != null && <Row k="= Weight (Kg)" v={fmt(plan.kg)} />}
       {plan.board && <Row k={`Stock: ${plan.board}`} v={`${fmt(plan.stock_sheets)} sheets`} />}
       {plan.shortfall_sheets > 0 && <Row k="Shortfall — purchase needed" v={`${fmt(plan.shortfall_sheets)} sheets`} warn bold />}
@@ -109,13 +112,30 @@ function ApprovalSummary({ s }) {
   );
 }
 
+// Searchable product picker (257 paper items make a plain <select> unusable)
+function ProductPick({ listId, value, options, onPick, placeholder }) {
+  const cur = options.find(o => String(o.id) === String(value));
+  const [text, setText] = useState(cur ? cur.label : "");
+  useEffect(() => { setText(cur ? cur.label : ""); }, [value, options.length]);   // eslint-disable-line
+  return (<>
+    <input style={inp} list={listId} value={text} placeholder={placeholder}
+      onChange={e => {
+        const t = e.target.value; setText(t);
+        const m = options.find(o => o.label === t);
+        if (m) onPick(String(m.id)); else if (!t) onPick("");
+      }} />
+    <datalist id={listId}>{options.map(o => <option key={o.id} value={o.label} />)}</datalist>
+    {text && !cur && <div style={{ fontSize: 11, color: C.red, marginTop: 3 }}>Not selected yet — click a name from the suggestion list.</div>}
+  </>);
+}
+
 // ── Create / edit job ───────────────────────────────────────────────────────
 function JobForm({ job, products, customers, routings, onClose, onSaved, show }) {
   const [f, setF] = useState(() => ({
     job_name: job?.job_name || "", customer_name: job?.customer_name || "", customer_id: job?.customer_id || "",
     box_size: job?.box_size || "", colours: job?.colours || "", finishing: job?.finishing || "",
     product_id: job?.product_id || "", board_product_id: job?.board_product_id || "",
-    qty_boxes: job?.qty_boxes ? Number(job.qty_boxes) : "", ups: job?.ups || 1, wastage_pct: job ? Number(job.wastage_pct) : 5,
+    qty_boxes: job?.qty_boxes ? Number(job.qty_boxes) : "", ups: job?.ups || 1, sheet_type: job?.sheet_type || "full", wastage_pct: job ? Number(job.wastage_pct) : 5,
     routing_id: job?.routing_id || "", delivery_date: job?.delivery_date ? String(job.delivery_date).slice(0, 10) : "",
     priority: job?.priority || "medium", notes: job?.notes || "",
   }));
@@ -125,13 +145,36 @@ function JobForm({ job, products, customers, routings, onClose, onSaved, show })
   const custName = (c) => c.business_name || c.name || c.contact_name || c.full_name || "";
   const locked = job?.status === "approved";    // spec fields frozen after approval
 
+  // Board = paper/board products (have a pack spec); Box = everything else. Fall back to all if none are tagged.
+  const boardOpts = useMemo(() => {
+    const paper = products.filter(p => isPaperProduct(p.custom_fields));
+    return (paper.length ? paper : products).map(p => ({
+      id: p.id, label: isPaperProduct(p.custom_fields) ? `${p.name} — ${fmtPackQtyKg(p.current_stock ?? 0, p.custom_fields)} in stock` : p.name }));
+  }, [products]);
+  const boxOpts = useMemo(() => {
+    const boxes = products.filter(p => !isPaperProduct(p.custom_fields));
+    return (boxes.length ? boxes : products).map(p => ({ id: p.id, label: p.custom_fields?.segment ? `${p.name} · ${p.custom_fields.segment}` : p.name }));
+  }, [products]);
+  // Picking a finished box fills size / colours / finishing / ups from its carton spec
+  const pickBox = (id) => {
+    const cf = products.find(p => String(p.id) === String(id))?.custom_fields || {};
+    setF(p => ({
+      ...p, product_id: id,
+      ...(locked || !id ? {} : {
+        box_size: boxSizeLabel(cf) || p.box_size, colours: cf.colours || p.colours, finishing: cf.finishing || p.finishing,
+        ups: Number(cf.ups) >= 1 ? Number(cf.ups) : p.ups,
+        job_name: p.job_name || products.find(x => String(x.id) === String(id))?.name || "",
+      }),
+    }));
+  };
+
   useEffect(() => {
     const t = setTimeout(() => {
-      if (Number(f.qty_boxes) > 0) planJob({ qty_boxes: f.qty_boxes, ups: f.ups, wastage_pct: f.wastage_pct, board_product_id: f.board_product_id || null }).then(setPlan).catch(() => setPlan(null));
+      if (Number(f.qty_boxes) > 0) planJob({ qty_boxes: f.qty_boxes, ups: f.ups, wastage_pct: f.wastage_pct, sheet_type: f.sheet_type, board_product_id: f.board_product_id || null }).then(setPlan).catch(() => setPlan(null));
       else setPlan(null);
     }, 300);
     return () => clearTimeout(t);
-  }, [f.qty_boxes, f.ups, f.wastage_pct, f.board_product_id]);
+  }, [f.qty_boxes, f.ups, f.wastage_pct, f.board_product_id, f.sheet_type]);
 
   const save = async () => {
     setSaving(true);
@@ -157,17 +200,19 @@ function JobForm({ job, products, customers, routings, onClose, onSaved, show })
         <Fld label="Colours"><input style={inp} disabled={locked} value={f.colours} onChange={e => set("colours", e.target.value)} placeholder="e.g. 4 colour + 1 special" /></Fld>
         <Fld label="Finishing" span><input style={inp} disabled={locked} value={f.finishing} onChange={e => set("finishing", e.target.value)} placeholder="e.g. Gloss lamination + spot UV" /></Fld>
         <Fld label="Finished box product *">
-          <select style={inp} value={f.product_id} onChange={e => set("product_id", e.target.value)}>
-            <option value="">— select —</option>{products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+          <ProductPick listId="job-box-list" value={f.product_id} options={boxOpts} onPick={pickBox} placeholder="Type to search…" />
         </Fld>
         <Fld label="Board (raw material) *">
-          <select style={inp} value={f.board_product_id} onChange={e => set("board_product_id", e.target.value)}>
-            <option value="">— select —</option>{products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+          <ProductPick listId="job-board-list" value={f.board_product_id} options={boardOpts} onPick={v => set("board_product_id", v)} placeholder="Type to search board…" />
         </Fld>
         <Fld label="Quantity (boxes) *"><input style={inp} type="number" min="1" value={f.qty_boxes} onChange={e => set("qty_boxes", e.target.value)} /></Fld>
-        <Fld label="Ups (boxes per sheet) *"><input style={inp} type="number" min="1" disabled={locked} value={f.ups} onChange={e => set("ups", e.target.value)} /></Fld>
+        <Fld label="Sheet type *">
+          <select style={inp} disabled={locked} value={f.sheet_type} onChange={e => set("sheet_type", e.target.value)}>
+            <option value="full">Full sheet</option>
+            <option value="half">Half sheet (full sheet cut into 2 first)</option>
+          </select>
+        </Fld>
+        <Fld label={f.sheet_type === "half" ? "Ups (boxes per HALF sheet) *" : "Ups (boxes per sheet) *"}><input style={inp} type="number" min="1" disabled={locked} value={f.ups} onChange={e => set("ups", e.target.value)} /></Fld>
         <Fld label="Wastage % (make-ready, rejects)"><input style={inp} type="number" min="0" max="50" value={f.wastage_pct} onChange={e => set("wastage_pct", e.target.value)} /></Fld>
         <Fld label="Production routing">
           <select style={inp} value={f.routing_id} onChange={e => set("routing_id", e.target.value)}>
@@ -182,6 +227,101 @@ function JobForm({ job, products, customers, routings, onClose, onSaved, show })
         <button style={btn(C.white, C.gray600, C.gray300)} onClick={onClose}>Cancel</button>
         <button style={{ ...btn(C.green, C.white), opacity: saving ? .7 : 1 }} disabled={saving} onClick={save}>{saving ? "Saving…" : job ? "Save Changes" : "Create Job"}</button>
       </div>
+    </Modal>
+  );
+}
+
+// ── Stage time + wastage plan (planned vs actual) ───────────────────────────
+const dur = (m) => { m = Math.round(Number(m) || 0); const h = Math.floor(Math.abs(m) / 60), x = Math.abs(m) % 60; return `${m < 0 ? "-" : ""}${h ? `${h}h ` : ""}${x}m`; };
+const when = (v) => v ? new Date(v).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+
+function StagePlan({ woId, show }) {
+  const [p, setP] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => fetchWoPlan(woId).then(setP).catch(e => show(e.message, "error")), [woId, show]);
+  useEffect(() => { load(); }, [load]);
+  const rebuild = async () => {
+    if (p?.has_plan && !window.confirm("Recalculate the plan from now? Planned times will restart from this moment.")) return;
+    setBusy(true);
+    try { setP(await rebuildWoPlan(woId)); show("Plan calculated", "success"); } catch (e) { show(e.message, "error"); } finally { setBusy(false); }
+  };
+  if (!p) return null;
+  const late = p.late_hours;
+  return (
+    <div style={card}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 14, fontWeight: 700, color: C.gray900 }}>Production plan — time &amp; wastage</div>
+        <div style={{ display: "flex", gap: 6 }}>
+          <button style={btn(C.white, C.gray700, C.gray300)} onClick={load}>Refresh</button>
+          <button style={btn(C.white, C.gray700, C.gray300)} disabled={busy} onClick={rebuild}>{p.has_plan ? "Recalculate" : "Build plan"}</button>
+        </div>
+      </div>
+      {!p.has_plan && <div style={{ fontSize: 13, color: C.gray500 }}>No plan yet. Click <b>Build plan</b> (uses the Stage settings).</div>}
+      {p.has_plan && (<>
+        <div style={{ padding: "9px 12px", borderRadius: 8, fontSize: 13, fontWeight: 600, marginBottom: 10,
+          background: late != null && late > 0 ? C.redBg : C.greenLight, color: late != null && late > 0 ? C.red : C.green,
+          border: `1px solid ${late != null && late > 0 ? C.redBd : C.greenBorder}` }}>
+          Expected finish: {when(p.eta)} · {dur(p.total_minutes)} running time
+          {p.delivery_date && late != null && (late > 0 ? ` · LATE by ${dur(late * 60)} vs delivery ${dt(p.delivery_date)}` : ` · on time for delivery ${dt(p.delivery_date)}`)}
+          <div style={{ fontWeight: 500, fontSize: 12, marginTop: 2 }}>Expected wastage {p.expected_loss_qty} · actual so far {p.actual_loss_qty}</div>
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+            <thead><tr style={{ background: C.gray50, textAlign: "left" }}>
+              {["Stage", "Planned", "Time", "Expected wastage", "Actual wastage / reject", "Status"].map(h => <th key={h} style={{ padding: "7px 8px", fontSize: 11, color: C.gray500, textTransform: "uppercase" }}>{h}</th>)}
+            </tr></thead>
+            <tbody>{p.stages.map(s => (
+              <tr key={s.seq_no} style={{ borderTop: `1px solid ${C.gray100}` }}>
+                <td style={{ padding: "7px 8px", fontWeight: 600 }}>{s.seq_no}. {s.op_name}</td>
+                <td style={{ padding: "7px 8px" }}>{when(s.planned_start)} → {when(s.planned_end)}</td>
+                <td style={{ padding: "7px 8px" }}>{dur(s.planned_minutes)}</td>
+                <td style={{ padding: "7px 8px" }}>{s.expected_wastage_qty} <span style={{ color: C.gray400 }}>({s.expected_wastage_pct}%)</span></td>
+                <td style={{ padding: "7px 8px", color: s.loss_over ? C.red : C.gray700, fontWeight: s.loss_over ? 700 : 400 }}>
+                  {s.actual_loss_qty}{s.loss_over ? " ▲ above expected" : ""}</td>
+                <td style={{ padding: "7px 8px", fontWeight: 600, color: s.overdue || s.delay_min > 0 ? C.red : s.status === "completed" ? C.green : C.gray600 }}>
+                  {s.status === "completed" ? (s.delay_min > 0 ? `Done, ${dur(s.delay_min)} late` : "Done on time")
+                    : s.overdue ? `Overdue ${dur(s.delay_min)}` : s.status === "in_progress" ? "Running" : "Waiting"}</td>
+              </tr>))}
+            </tbody>
+          </table>
+        </div>
+        <div style={{ fontSize: 11.5, color: C.gray500, marginTop: 6 }}>Stages run one after another from release time. A stage moves forward when you enter its completed quantity — the plan only warns, it never moves stock by itself.</div>
+      </>)}
+    </div>
+  );
+}
+
+function StageSettings({ onClose, show }) {
+  const [rows, setRows] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { fetchOpPlanDefaults().then(setRows).catch(e => show(e.message, "error")); }, [show]);
+  const set = (i, k, v) => setRows(rs => rs.map((r, x) => x === i ? { ...r, [k]: v } : r));
+  const save = async () => {
+    setBusy(true);
+    try { setRows(await saveOpPlanDefaults(rows)); show("Stage settings saved — applies to jobs released from now on", "success"); onClose(); }
+    catch (e) { show(e.message, "error"); } finally { setBusy(false); }
+  };
+  return (
+    <Modal wide title="Stage settings — time & expected wastage" sub="Used to predict finish time and wastage for every new job" onClose={onClose}>
+      {!rows ? <div style={{ padding: 20, color: C.gray500 }}>Loading…</div> : (<>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+          <thead><tr style={{ background: C.gray50, textAlign: "left" }}>
+            {["Stage", "Make-ready (min)", "Speed (units / hour)", "Expected wastage %"].map(h => <th key={h} style={{ padding: "8px", fontSize: 11, color: C.gray500, textTransform: "uppercase" }}>{h}</th>)}
+          </tr></thead>
+          <tbody>{rows.map((r, i) => (
+            <tr key={r.op_code} style={{ borderTop: `1px solid ${C.gray100}` }}>
+              <td style={{ padding: "6px 8px", fontWeight: 600 }}>{r.op_name} <span style={{ color: C.gray400, fontWeight: 400 }}>({r.op_code})</span></td>
+              {["setup_min", "speed_per_hour", "expected_wastage_pct"].map(k => (
+                <td key={k} style={{ padding: "6px 8px" }}><input type="number" min="0" step="any" style={{ ...inp, width: 130 }} value={r[k]} onChange={e => set(i, k, e.target.value)} /></td>))}
+            </tr>))}
+          </tbody>
+        </table>
+        <div style={{ fontSize: 12, color: C.gray500, margin: "10px 0" }}>Starting values are typical for sheet-fed machines — change them to your real machine speeds. Speed is in the stage's own unit (sheets for printing / coating / die, cartons for pasting / packing).</div>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+          <button style={btn(C.white, C.gray600, C.gray300)} onClick={onClose}>Cancel</button>
+          <button style={btn(C.green, C.white)} disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
+        </div>
+      </>)}
     </Modal>
   );
 }
@@ -229,7 +369,7 @@ function JobDetail({ id, routings, onClose, onChanged, onEdit, show }) {
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
         <div style={{ ...card, marginBottom: 0 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: C.gray500, textTransform: "uppercase", marginBottom: 6 }}>Job</div>
-          {[["Quantity", `${fmt(job.qty_boxes)} boxes`], ["Ups", `${job.ups} per sheet`], ["Wastage", `${fmt(job.wastage_pct)}%`],
+          {[["Quantity", `${fmt(job.qty_boxes)} boxes`], ["Sheet type", job.sheet_type === "half" ? "Half sheet (cut first)" : "Full sheet"], ["Ups", `${job.ups} per ${job.sheet_type === "half" ? "half " : ""}sheet`], ["Wastage", `${fmt(job.wastage_pct)}%`],
             ["Finishing", job.finishing || "—"], ["Delivery", dt(job.delivery_date)], ["Priority", job.priority],
             ...(job.wo_number ? [["Work Order", job.wo_number]] : [])].map(([k, v]) => (
             <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "3px 0" }}><span style={{ color: C.gray500 }}>{k}</span><span style={{ fontWeight: 600, color: C.gray700 }}>{v}</span></div>
@@ -317,6 +457,8 @@ function JobDetail({ id, routings, onClose, onChanged, onEdit, show }) {
           In production as <b>{job.wo_number}</b> — track stages under <b>WIP Board</b>.</div>}
       </div>
 
+      {job.wo_id && <StagePlan woId={job.wo_id} show={show} />}
+
       {/* timeline */}
       <div style={card}>
         <div style={{ fontSize: 14, fontWeight: 700, color: C.gray900, marginBottom: 8 }}>History</div>
@@ -351,6 +493,7 @@ export default function JobOrdersTab({ show }) {
   const [routings, setRoutings] = useState([]);
   const [form, setForm] = useState(null);      // null | {} (new) | job (edit)
   const [openId, setOpenId] = useState(null);
+  const [showSettings, setShowSettings] = useState(false);
 
   const load = useCallback(async () => {
     try { setRows(await fetchJobs()); } catch (e) { show(e.message, "error"); } finally { setLoading(false); }
@@ -374,7 +517,10 @@ export default function JobOrdersTab({ show }) {
           <h1 style={{ fontSize: 22, fontWeight: 700, color: C.gray900, margin: 0 }}>Job Orders</h1>
           <div style={{ fontSize: 13, color: C.gray500, marginTop: 2 }}>Customer box jobs — design approval first, then production.</div>
         </div>
-        <button style={btn(C.green, C.white)} onClick={() => setForm({})}>+ New Job Order</button>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button style={btn(C.white, C.gray700, C.gray300)} onClick={() => setShowSettings(true)}>Stage settings</button>
+          <button style={btn(C.green, C.white)} onClick={() => setForm({})}>+ New Job Order</button>
+        </div>
       </div>
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12, alignItems: "center" }}>
@@ -394,7 +540,8 @@ export default function JobOrdersTab({ show }) {
             {loading && <tr><td colSpan={8} style={{ padding: 24, textAlign: "center", color: C.gray500 }}>Loading…</td></tr>}
             {!loading && shown.length === 0 && <tr><td colSpan={8} style={{ padding: 24, textAlign: "center", color: C.gray500 }}>No job orders yet.</td></tr>}
             {shown.map(r => {
-              const sheets = Math.ceil(Math.ceil(Number(r.qty_boxes) / Math.max(1, r.ups)) * (1 + Number(r.wastage_pct) / 100));
+              const printed = Math.ceil(Math.ceil(Number(r.qty_boxes) / Math.max(1, r.ups)) * (1 + Number(r.wastage_pct) / 100));
+              const sheets = r.sheet_type === "half" ? Math.ceil(printed / 2) : printed;
               return (
                 <tr key={r.id} style={{ borderTop: `1px solid ${C.gray100}`, cursor: "pointer" }} onClick={() => setOpenId(r.id)}>
                   <td style={{ padding: "10px 14px" }}><div style={{ fontWeight: 700 }}>{r.job_no}</div><div style={{ fontSize: 12, color: C.gray500 }}>{r.job_name}</div></td>
@@ -414,6 +561,7 @@ export default function JobOrdersTab({ show }) {
 
       {form && <JobForm job={form.id ? form : null} products={products} customers={customers} routings={routings} show={show}
         onClose={() => setForm(null)} onSaved={(j) => { setForm(null); load(); setOpenId(j.id); }} />}
+      {showSettings && <StageSettings show={show} onClose={() => setShowSettings(false)} />}
       {openId && !form && <JobDetail id={openId} routings={routings} show={show} onClose={() => setOpenId(null)} onChanged={load} onEdit={(j) => setForm(j)} />}
     </div>
   );

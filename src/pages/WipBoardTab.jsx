@@ -22,6 +22,16 @@ const C = {
 const font = "'Inter','Segoe UI',system-ui,sans-serif";
 const fmt = (v) => Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
 
+const dtt = (v) => (v ? new Date(v).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+
+// Planned vs actual flags for one stage (only when a plan exists)
+const stageFlags = (o, now = new Date()) => {
+  const overdue = !!o.plan_end && o.status !== "completed" && new Date(o.plan_end) < now;
+  const planW = Number(o.plan_wastage_qty) || 0;
+  const highWaste = planW > 0 && (Number(o.wastage_qty) || 0) > planW;
+  return { overdue, highWaste, hasPlan: !!o.plan_end };
+};
+
 const card = { background: C.white, border: `1px solid ${C.gray200}`, borderRadius: 10, padding: 18, marginBottom: 16 };
 
 const Kpi = ({ label, value, color }) => (
@@ -55,7 +65,8 @@ export default function WipBoardTab({ show }) {
   const groups = useMemo(() => {
     const m = new Map();
     rows.forEach(r => {
-      if (!m.has(r.wo_id)) m.set(r.wo_id, { wo_id: r.wo_id, wo_number: r.wo_number, product_name: r.product_name, ops: [] });
+      if (!m.has(r.wo_id)) m.set(r.wo_id, { wo_id: r.wo_id, wo_number: r.wo_number, product_name: r.product_name,
+        plan_finish_at: r.plan_finish_at, plan_late: r.plan_late, end_date: r.end_date, ops: [] });
       m.get(r.wo_id).ops.push(r);
     });
     const q = search.trim().toLowerCase();
@@ -64,6 +75,8 @@ export default function WipBoardTab({ show }) {
 
   const totalWip = rows.reduce((a, r) => a + Math.max(0, Number(r.wip_balance) || 0), 0);
   const totalHold = rows.reduce((a, r) => a + (Number(r.qc_hold_qty) || 0), 0);
+  const delayedStages = rows.filter(r => stageFlags(r).overdue).length;
+  const highWasteStages = rows.filter(r => stageFlags(r).highWaste).length;
   const totalLost = rows.reduce((a, r) => a + (Number(r.rejected_qty) || 0) + (Number(r.wastage_qty) || 0), 0);
 
   // stage-wise summary across every open WO
@@ -100,6 +113,8 @@ export default function WipBoardTab({ show }) {
         <Kpi label="WIP Quantity" value={fmt(totalWip)} color={C.blue} />
         <Kpi label="Waiting for QC" value={fmt(totalHold)} color={C.purple} />
         <Kpi label="Rejected + Wastage" value={fmt(totalLost)} color={C.red} />
+        <Kpi label="Stages Overdue" value={delayedStages} color={delayedStages ? C.red : C.gray500} />
+        <Kpi label="Wastage Above Plan" value={highWasteStages} color={highWasteStages ? C.red : C.gray500} />
       </div>
 
       {byStage.length > 0 && (
@@ -132,14 +147,21 @@ export default function WipBoardTab({ show }) {
             <div>
               <span style={{ fontSize: 14, fontWeight: 700, color: C.gray900 }}>{g.wo_number}</span>
               <span style={{ fontSize: 13, color: C.gray500, marginLeft: 10 }}>{g.product_name}</span>
+              {g.plan_finish_at && (
+                <span style={{ fontSize: 12, marginLeft: 10, fontWeight: 600, color: g.plan_late ? C.red : C.green }}>
+                  Planned finish {dtt(g.plan_finish_at)}{g.plan_late ? " · LATE for delivery" : ""}
+                </span>
+              )}
             </div>
             <button onClick={() => setOpenWo(g.wo_id)} style={{ padding: "6px 14px", borderRadius: 6, border: "none", background: C.green, color: C.white, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: font }}>Open stages</button>
           </div>
           <div style={{ display: "flex", gap: 0, overflowX: "auto", alignItems: "stretch" }}>
             {g.ops.map((o, i) => {
               const hasHold = Number(o.qc_hold_qty) > 0;
-              const border = o.status === "completed" ? C.greenBorder : hasHold ? C.purpleBd : o.status === "in_progress" ? C.amberBd : C.gray200;
-              const bg = o.status === "completed" ? C.greenLight : hasHold ? C.purpleBg : o.status === "in_progress" ? C.amberBg : C.white;
+              const fl = stageFlags(o);
+              const alert = fl.overdue || fl.highWaste;
+              const border = alert ? C.red : o.status === "completed" ? C.greenBorder : hasHold ? C.purpleBd : o.status === "in_progress" ? C.amberBd : C.gray200;
+              const bg = alert ? C.redBg : o.status === "completed" ? C.greenLight : hasHold ? C.purpleBg : o.status === "in_progress" ? C.amberBg : C.white;
               return (
                 <div key={o.wo_operation_id} style={{ display: "flex", alignItems: "center" }}>
                   <div style={{ border: `1px solid ${border}`, background: bg, borderRadius: 8, padding: "10px 12px", minWidth: 170 }}>
@@ -153,6 +175,14 @@ export default function WipBoardTab({ show }) {
                       <div>QC hold: <b style={{ color: hasHold ? C.purple : C.gray600 }}>{fmt(o.qc_hold_qty)}</b></div>
                       <div>Done: <b style={{ color: C.green }}>{fmt(o.completed_qty)}</b> · Lost: <b style={{ color: C.red }}>{fmt(Number(o.rejected_qty) + Number(o.wastage_qty))}</b></div>
                     </div>
+                    {fl.hasPlan && (
+                      <div style={{ fontSize: 11.5, color: C.gray600, marginTop: 6, paddingTop: 6, borderTop: `1px dashed ${C.gray300}`, lineHeight: 1.7 }}>
+                        <div>Plan end: <b style={{ color: fl.overdue ? C.red : C.gray700 }}>{dtt(o.plan_end)}</b></div>
+                        <div>Wastage: <b style={{ color: fl.highWaste ? C.red : C.gray700 }}>{fmt(o.wastage_qty)}</b> / plan {fmt(o.plan_wastage_qty)}</div>
+                        {fl.overdue && <div style={{ color: C.red, fontWeight: 700 }}>Overdue — past planned time</div>}
+                        {fl.highWaste && <div style={{ color: C.red, fontWeight: 700 }}>Wastage above plan</div>}
+                      </div>
+                    )}
                   </div>
                   {i < g.ops.length - 1 && <div style={{ padding: "0 8px", color: C.gray400, fontSize: 18 }}>→</div>}
                 </div>

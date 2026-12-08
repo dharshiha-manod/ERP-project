@@ -61,18 +61,18 @@ const navItems = [
   {
     label: "Manufacturing", icon: Factory, path: "/manufacturing", feature: FEATURES.MANUFACTURING,
     children: [
-      { label: "Production Planning",     path: "/manufacturing?tab=planning" },
-      { label: "Bill of Materials (BOM)", path: "/manufacturing?tab=bom" },
+      { label: "Production Planning",     path: "/manufacturing?tab=planning", hideForIndustryTypes: ["printing_packaging"] },
+      { label: "Bill of Materials (BOM)", path: "/manufacturing?tab=bom", hideForIndustryTypes: ["printing_packaging"] },
       { label: "Job Orders",              path: "/manufacturing?tab=joborders", industryTypes: ["printing_packaging"] },
       { label: "Operations & Routing",    path: "/manufacturing?tab=routing", industryTypes: ["printing_packaging"] },
       { label: "Work Orders",             path: "/manufacturing?tab=workorders" },
-      { label: "Production",              path: "/manufacturing?tab=production" },
+      { label: "Production",              path: "/manufacturing?tab=production", hideForIndustryTypes: ["printing_packaging"] },
       { label: "WIP Board",               path: "/manufacturing?tab=wipboard", industryTypes: ["printing_packaging"] },
-      { label: "Resources",               path: "/manufacturing?tab=resources" },
+      { label: "Resources",               path: "/manufacturing?tab=resources", hideForIndustryTypes: ["printing_packaging"] },
       { label: "Machines",                path: "/manufacturing?tab=machines" },
-      { label: "Schedule",                path: "/manufacturing?tab=schedule" },
+      { label: "Schedule",                path: "/manufacturing?tab=schedule", hideForIndustryTypes: ["printing_packaging"] },
       { label: "Quality Control",         path: "/manufacturing?tab=qc" },
-      { label: "Maintenance",             path: "/manufacturing?tab=maintenance" },
+      { label: "Maintenance",             path: "/manufacturing?tab=maintenance", hideForIndustryTypes: ["printing_packaging"] },
       { label: "Production Reports",      path: "/manufacturing?tab=reports" },
     ],
   },
@@ -318,6 +318,7 @@ console.log("SIDEBAR DEBUG:", { loaded, isAdmin, userRole, permissions: usePermi
                 <div className="sidebar-submenu">
                   {item.children
                     .filter(c => !c.industryTypes || c.industryTypes.includes(activeIndustry?.industry_type))
+                    .filter(c => !c.hideForIndustryTypes || !c.hideForIndustryTypes.includes(activeIndustry?.industry_type))
                     .filter(c => !q || c.label.toLowerCase().includes(q))
                     .map(child => {
                       const ca = childMatches(child, location.pathname, location.search);

@@ -15,7 +15,7 @@ import { Trash2, Pencil, Check, X } from "lucide-react";
 import {
   fetchEngineTemplates, applyEngineTemplate,
   fetchEngineOperations, updateEngineOperation, deleteEngineOperation,
-  fetchEngineRoutings, deleteEngineRouting,
+  fetchEngineRoutings, updateEngineRouting, deleteEngineRouting,
   fetchRejectReasons, deleteRejectReason,
 } from "../api/manufacturingAPI";
 
@@ -58,6 +58,9 @@ export default function OperationsRoutingTab({ show }) {
   const [applying, setApplying] = useState("");
   const [editId, setEditId] = useState(null);
   const [editFactor, setEditFactor] = useState("");
+  const [planRouting, setPlanRouting] = useState(null);   // routing whose time/wastage is being edited
+  const [planRows, setPlanRows] = useState([]);
+  const [planSaving, setPlanSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -114,6 +117,50 @@ export default function OperationsRoutingTab({ show }) {
     if (!window.confirm(`Delete routing "${r.name}"?`)) return;
     try { await deleteEngineRouting(r.id); show("Routing deleted"); await load(); }
     catch (e) { show(e.message || "Delete failed", "error"); }
+  };
+
+  // ── Production planning: make-ready / speed / expected wastage per stage ──
+  const openPlan = (r) => {
+    setPlanRouting(r);
+    setPlanRows((r.steps || []).map((s) => ({
+      ...s,
+      make_ready_min: s.make_ready_min != null ? Number(s.make_ready_min) : "",
+      speed_per_hr: s.speed_per_hr != null ? Number(s.speed_per_hr) : "",
+      exp_wastage_pct: s.exp_wastage_pct != null ? Number(s.exp_wastage_pct) : "",
+    })));
+  };
+
+  const setPlanField = (i, key, val) =>
+    setPlanRows((rows) => rows.map((row, k) => (k === i ? { ...row, [key]: val } : row)));
+
+  const handleSavePlan = async () => {
+    const r = planRouting;
+    for (const row of planRows) {
+      const w = row.exp_wastage_pct === "" ? null : Number(row.exp_wastage_pct);
+      if (w !== null && (w < 0 || w > 100)) { show(`${row.op_name}: wastage % must be 0 to 100`, "error"); return; }
+      if (row.speed_per_hr !== "" && Number(row.speed_per_hr) < 0) { show(`${row.op_name}: speed cannot be negative`, "error"); return; }
+      if (row.make_ready_min !== "" && Number(row.make_ready_min) < 0) { show(`${row.op_name}: make-ready cannot be negative`, "error"); return; }
+    }
+    setPlanSaving(true);
+    try {
+      await updateEngineRouting(r.id, {
+        code: r.code, name: r.name, product_id: r.product_id, bom_id: r.bom_id,
+        version: r.version, is_default: r.is_default, status: r.status, notes: r.notes,
+        steps: planRows.map((row) => ({
+          operation_id: row.operation_id, machine_id: row.machine_id, resource_id: row.resource_id,
+          std_minutes: row.std_minutes, notes: row.notes,
+          qc_required: row.qc_required === null ? undefined : row.qc_required,   // null = follow the operation
+          make_ready_min: row.make_ready_min, speed_per_hr: row.speed_per_hr, exp_wastage_pct: row.exp_wastage_pct,
+        })),
+      });
+      show("Stage time & wastage saved");
+      setPlanRouting(null);
+      await load();
+    } catch (e) {
+      show(e.message || "Save failed", "error");
+    } finally {
+      setPlanSaving(false);
+    }
   };
 
   const handleDeleteReason = async (r) => {
@@ -176,19 +223,87 @@ export default function OperationsRoutingTab({ show }) {
               <span style={{ fontSize: 12, color: C.gray500 }}>{r.code}</span>
               {r.is_default && <Pill c={C.green} bg={C.greenLight} bd={C.greenBorder}>Default</Pill>}
               <span style={{ flex: 1 }} />
+              <button onClick={() => openPlan(r)} title="Set time & wastage for each stage"
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 12px", borderRadius: 6, border: `1px solid ${C.greenBorder}`, background: C.greenLight, color: C.green, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: font }}>
+                <Pencil size={13} /> Time & Wastage
+              </button>
               <button style={iconBtn} title="Delete routing" onClick={() => handleDeleteRouting(r)}><Trash2 size={16} /></button>
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
               {(r.steps || []).map((s, i) => (
                 <span key={s.id || i} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   {i > 0 && <span style={{ color: C.gray300 }}>→</span>}
-                  <Pill c={C.blue} bg={C.blueBg} bd={C.blueBd}>{s.seq_no}. {s.op_name}{s.op_qc_required ? " · QC" : ""}</Pill>
+                  <span style={{ display: "inline-flex", flexDirection: "column", gap: 3 }}>
+                    <Pill c={C.blue} bg={C.blueBg} bd={C.blueBd}>{s.seq_no}. {s.op_name}{s.op_qc_required ? " · QC" : ""}</Pill>
+                    {Number(s.speed_per_hr) > 0 ? (
+                      <span style={{ fontSize: 11, color: C.gray500, paddingLeft: 4 }}>
+                        {Number(s.make_ready_min) || 0}m set-up · {Number(s.speed_per_hr)}/hr · {Number(s.exp_wastage_pct) || 0}% waste
+                      </span>
+                    ) : (
+                      <span style={{ fontSize: 11, color: C.amber, paddingLeft: 4 }}>Time not set</span>
+                    )}
+                  </span>
                 </span>
               ))}
             </div>
           </div>
         ))}
       </div>
+
+      {planRouting && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,.45)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+          <div style={{ background: C.white, borderRadius: 12, width: "100%", maxWidth: 760, maxHeight: "90vh", overflowY: "auto", padding: 22, fontFamily: font }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+              <div>
+                <h3 style={{ ...h2, fontSize: 16 }}>Time & Wastage — {planRouting.name}</h3>
+                <p style={sub}>Set once. On job release the system works out how long each stage takes, the expected wastage, and the finish date.</p>
+              </div>
+              <button style={iconBtn} onClick={() => setPlanRouting(null)} title="Close"><X size={18} /></button>
+            </div>
+                            <div style={{ overflowX: "auto", border: `1px solid ${C.gray200}`, borderRadius: 8, marginBottom: 16 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr>
+                    {["Stage", "Setup time", "Output per hour", "Wastage"].map((title) => (
+                      <th key={title} style={th}>{title}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {planRows.map((row, i) => {
+                    const unit = operations.find((o) => o.id === row.operation_id)?.input_uom === "carton" ? "cartons" : "sheets";
+                    const field = (k, suffix) => (
+                      <td style={td}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <input type="number" min="0" step="any" value={row[k]}
+                            onChange={(e) => setPlanField(i, k, e.target.value)}
+                            style={{ width: 70, padding: "6px 8px", textAlign: "right", border: `1px solid ${C.gray300}`, borderRadius: 6, fontSize: 13, fontFamily: font }} />
+                          <span style={{ fontSize: 12, color: C.gray500 }}>{suffix}</span>
+                        </div>
+                      </td>
+                    );
+                    return (
+                      <tr key={row.id || i}>
+                        <td style={{ ...td, fontWeight: 600 }}>{row.seq_no}. {row.op_name}</td>
+                        {field("make_ready_min", "min")}
+                        {field("speed_per_hr", unit)}
+                        {field("exp_wastage_pct", "%")}
+                     
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button onClick={() => setPlanRouting(null)} style={{ padding: "8px 16px", borderRadius: 6, border: `1px solid ${C.gray300}`, background: C.white, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: font }}>Cancel</button>
+              <button onClick={handleSavePlan} disabled={planSaving} style={{ padding: "8px 16px", borderRadius: 6, border: "none", background: C.green, color: C.white, fontSize: 13, fontWeight: 600, cursor: planSaving ? "wait" : "pointer", fontFamily: font }}>
+                {planSaving ? "Saving…" : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 3. OPERATIONS */}
       <div style={card}>

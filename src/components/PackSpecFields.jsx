@@ -16,6 +16,7 @@ export default function PackSpecFields({ values, setValues, brand, onName, onOpe
   const [openPk, setOpenPk] = useState("");
   const [openSh, setOpenSh] = useState("");
   const [rate, setRate] = useState("");
+  const [rateKg, setRateKg] = useState("");
   const spec = getPackSpec(v);
 
   const put = (patch, recalc = true) => setValues(prev => {
@@ -64,10 +65,12 @@ export default function PackSpecFields({ values, setValues, brand, onName, onOpe
             <div><button type="button" style={btn} onClick={() => onOpeningStock && onOpeningStock(packsToSheets({ packs: openPk, sheets: openSh }, spec))}>Set opening stock (sheets)</button></div>
             <div><label style={lbl}>Rate per pack</label><input style={inp} type="number" min="0" step="any" value={rate} onChange={e => setRate(e.target.value)} /></div>
             <div><button type="button" style={btn} onClick={() => onRatePerSheet && rate && onRatePerSheet(Math.round((parseFloat(rate) / spec.sheets) * 10000) / 10000)}>Set purchase rate (per sheet)</button></div>
+            {spec.kg > 0 && <div><label style={lbl}>or Rate per Kg</label><input style={inp} type="number" min="0" step="any" value={rateKg} onChange={e => setRateKg(e.target.value)} /></div>}
+            {spec.kg > 0 && <div><button type="button" style={btn} onClick={() => onRatePerSheet && rateKg && onRatePerSheet(Math.round(((parseFloat(rateKg) * spec.kg) / spec.sheets) * 10000) / 10000)}>Set purchase rate from Kg rate</button></div>}
             <div><button type="button" style={btn} onClick={() => onName && onName(buildPaperName(v, brand))}>Generate product name</button></div>
           </div>
         )}
       </>)}
     </div>
   );
-}
+} 

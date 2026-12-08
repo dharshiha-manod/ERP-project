@@ -31,6 +31,13 @@ const th = { textAlign: "left", padding: "8px 10px", fontSize: 11, fontWeight: 7
 const td = { padding: "9px 10px", fontSize: 12.5, color: C.gray800, borderBottom: `1px solid ${C.gray100}`, verticalAlign: "middle" };
 
 const fmt = (v) => Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 4 });
+// Paper / board lines are stored in sheets — show them the Tally way: "3 Grs 93 Sheet · 52.4 Kg"
+const matQty = (q, m) => {
+  const per = Number(m.pack_sheets) || 0;
+  if (!(per > 0)) return fmt(q);
+  const t = Math.round(Number(q) || 0), packs = Math.floor(t / per), loose = t - packs * per, kg = Number(m.pack_kg) > 0 ? Math.round((t / per) * Number(m.pack_kg) * 10) / 10 : 0;
+  return `${[(packs || !loose) ? `${packs} ${m.pack_label || "Pkt"}` : "", loose ? `${loose} Sheet` : ""].filter(Boolean).join(" ")}${kg ? ` · ${kg} Kg` : ""}`;
+};
 const uid = () => (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(16).slice(2)}`);
 
 const STATUS_STYLE = {
@@ -241,10 +248,10 @@ export default function RoutedWorkOrderModal({ woId, onClose, onChanged, show })
                       return (
                         <tr key={m.id}>
                           <td style={{ ...td, fontWeight: 600 }}>{m.item_name}</td>
-                          <td style={td}>{fmt(m.planned_qty)} {m.unit}</td>
-                          <td style={td}>{fmt(m.issued_qty)}</td>
-                          <td style={td}>{fmt(m.returned_qty)}</td>
-                          <td style={td}>{fmt(m.consumed_qty)}</td>
+                          <td style={td}>{matQty(m.planned_qty, m)}{Number(m.pack_sheets) > 0 ? "" : ` ${m.unit || ""}`}</td>
+                          <td style={td}>{matQty(m.issued_qty, m)}</td>
+                          <td style={td}>{matQty(m.returned_qty, m)}</td>
+                          <td style={td}>{matQty(m.consumed_qty, m)}</td>
                           <td style={td}>{fmt(m.unit_cost)}</td>
                           <td style={td}>{fmt(m.consumed_cost)}</td>
                           <td style={td}>{issued && !posted && left > 0 && m.product_id && <button style={btn("ghost", busy)} disabled={busy} onClick={() => doReturn(m)}>Return</button>}</td>
